@@ -157,6 +157,7 @@ const DEFAULT_FROM = {
   ADM: 'ARMD',
   PCR: 'PCRS',
   ISO: 'ISO',
+  PMSU: 'PMSU',
 };
 
 const DEFAULT_RECEIVED_BY = {
@@ -166,6 +167,7 @@ const DEFAULT_RECEIVED_BY = {
   ADM: ['NUP San Pedro', 'PMSG Foncardas'],
   PCR: [],
   ISO: ['NUP Tala'],
+  PMSU: [],
 };
 
 function signToken(user) {
@@ -379,9 +381,12 @@ function validateFieldLengths(payload) {
   return errors;
 }
 
-// Section control number keeps the legacy date format: YYMMDD
+// PMSU uses YYYY-MMDD. Other sections use YYMMDD.
 function formatSectionCtrlNo(prefix, section, dateStr, seq) {
-  const date = dateStr.replace(/-/g, '').slice(2); // YYMMDD
+  const compactDate = dateStr.replace(/-/g, '');
+  const date = section === 'PMSU'
+    ? `${compactDate.slice(0, 4)}-${compactDate.slice(4)}`
+    : compactDate.slice(2);
   const padded = String(seq).padStart(2, '0');
   const suffix = section ? `-${section}` : '-MC';
   return `${prefix}${suffix}-${date}-${padded}`;
@@ -437,7 +442,7 @@ app.get('/users/me', authMiddleware, (req, res) => {
 });
 
 app.get('/sections', (_req, res) => {
-  res.json({ sections: ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO'] });
+  res.json({ sections: ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PMSU'] });
 });
 
 async function getNextControlNumbers(section, dateReceived, preview = false) {
