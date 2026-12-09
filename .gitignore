@@ -1,0 +1,16 @@
+node_modules/
+build/
+release/
+coverage/
+logs/
+.env
+.env.*
+!.env.example
+/server/data/
+/server/uploads/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+*.log
+.DS_Store
