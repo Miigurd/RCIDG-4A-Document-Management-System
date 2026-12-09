@@ -6,7 +6,7 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 Open `scripts/windows/start-dms-production.bat` or run `npm run start:live` from the repository root on Windows. Open the printed Local URL on the server. From another computer, use the Network URL for the adapter it can reach. The port comes from `PORT` in `server/.env` and defaults to 5000.
 
-With both dependency trees installed, this launcher compiles the frontend on startup. Saving a React, CSS, or public asset change automatically rebuilds the frontend and reloads open pages after a successful compile. Saving server code restarts the API. Keep the launcher window open. For a deployment that serves a fixed build, use the build and start commands below.
+The Windows launcher displays the browser URL and opens a separate DMS Production server window. Keep the server window open. With both dependency trees installed, the server compiles the frontend on startup. Saving a React, CSS, or public asset change automatically rebuilds the frontend and reloads open pages after a successful compile. Saving server code restarts the API. For a deployment that serves a fixed build, use the build and start commands below.
 
 ## Set up a fresh checkout
 

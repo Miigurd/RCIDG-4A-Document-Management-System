@@ -1264,6 +1264,12 @@ async function startServer() {
       console.log(`Network: http://${address}:${boundPort}`);
     }
     if (!addresses.length) console.log('Network: no active IPv4 network address');
+    if (live && process.env.DMS_LAUNCH_PIPE) {
+      const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
+      notice.on('connect', () => notice.end(`http://${addresses[0] || 'localhost'}:${boundPort}`));
+      // The launcher closes its pipe after the first start. Watch restarts run independently.
+      notice.on('error', () => {});
+    }
   });
   
   // Initialize Socket.IO
