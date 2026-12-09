@@ -16,7 +16,7 @@ export const USERS = [
   { label: 'PCPL Jose (INTEL)', username: 'PCPL Jose', role: 'SECTION', section: 'INTEL' },
 ];
 
-export const SECTIONS = ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PMSU'];
+export const SECTIONS = ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PSMU'];
 
 export const SECTION_LABELS = {
   INVES: 'Investigation Section',
@@ -25,7 +25,7 @@ export const SECTION_LABELS = {
   OPN: 'Operation Section',
   PCR: 'PCR Section',
   ISO: 'ISO Section',
-  PMSU: 'PMSU Section',
+  PSMU: 'PSMU Section',
 };
 
 export const DEFAULT_FROM = {
@@ -35,7 +35,7 @@ export const DEFAULT_FROM = {
   ADM: 'ARMD',
   PCR: 'PCRS',
   ISO: 'ISO',
-  PMSU: 'PMSU',
+  PSMU: 'PSMU',
 };
 
 export const RECEIVED_BY = {
@@ -45,7 +45,7 @@ export const RECEIVED_BY = {
   ADM: ['NUP San Pedro', 'PMSG Foncardas'],
   PCR: [],
   ISO: ['NUP Tala'],
-  PMSU: [],
+  PSMU: [],
 };
 
 export const TABLE_COLUMNS = [
@@ -114,8 +114,8 @@ export const INITIAL_RECORD = {
 const FROM_OPTIONS_EXTRA = [
   'PFU (CAVITE)',
   'PFU (LAGUNA)',
-  'PFU (RIZAL)',
   'PFU (BATANGAS)',
+  'PFU (RIZAL)',
   'PFU (QUEZON)',
   'User Input',
 ];
