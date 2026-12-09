@@ -6,10 +6,10 @@ export default function Sidebar({ navItems, activeSection, setActiveSection, isM
     <aside className="sidebar">
       <div className="sidebar__brand">
         <div className="seal-wrap">
-          <img className="sidebar__seal" src={logo} alt="CIDG RFU 4A Seal" />
+          <img className="sidebar__seal" src={logo} alt="RCIDG 4A Seal" />
         </div>
         <div>
-          <h2>CIDG RFU 4A</h2>
+          <h2>RCIDG 4A</h2>
           <span>Document Management System</span>
         </div>
       </div>
