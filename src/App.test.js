@@ -7,23 +7,22 @@ import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
 
-// Mock localStorage
-const localStorageMock = {
-  getItem: jest.fn(),
-  setItem: jest.fn(),
-  removeItem: jest.fn(),
-  clear: jest.fn(),
-};
-global.localStorage = localStorageMock;
+jest.mock('socket.io-client', () => ({
+  io: () => ({ on: jest.fn(), disconnect: jest.fn() }),
+}));
+
+function storeSession() {
+  const payload = btoa(JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }));
+  localStorage.setItem('dms_auth_token', ['header', payload, 'signature'].join('.'));
+  localStorage.setItem('dms_auth_user', JSON.stringify({ username: 'testuser', role: 'VIEWER' }));
+}
 
 // Mock fetch API
 global.fetch = jest.fn();
 
 beforeEach(() => {
-  // Clear all mocks before each test
-  jest.clearAllMocks();
-  localStorageMock.getItem.mockReturnValue(null);
-  fetch.mockClear();
+  localStorage.clear();
+  fetch.mockReset().mockResolvedValue({ ok: true, json: async () => ({}) });
 });
 
 describe('App Component - Initial Render', () => {
@@ -35,8 +34,8 @@ describe('App Component - Initial Render', () => {
 
   test('displays username and password input fields', () => {
     render(<App />);
-    expect(screen.getByPlaceholderText(/username/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/password/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^username$/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^password$/i)).toBeInTheDocument();
   });
 
   test('shows system title correctly', () => {
@@ -48,7 +47,7 @@ describe('App Component - Initial Render', () => {
 describe('Login Functionality', () => {
   test('allows user to type in username field', async () => {
     render(<App />);
-    const usernameInput = screen.getByPlaceholderText(/username/i);
+    const usernameInput = screen.getByLabelText(/^username$/i);
     
     await userEvent.type(usernameInput, 'testuser');
     expect(usernameInput.value).toBe('testuser');
@@ -56,7 +55,7 @@ describe('Login Functionality', () => {
 
   test('allows user to type in password field', async () => {
     render(<App />);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
     
     await userEvent.type(passwordInput, 'password123');
     expect(passwordInput.value).toBe('password123');
@@ -64,7 +63,7 @@ describe('Login Functionality', () => {
 
   test('password field should be of type password', () => {
     render(<App />);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
     expect(passwordInput.type).toBe('password');
   });
 
@@ -86,8 +85,8 @@ describe('Login Functionality', () => {
 
     render(<App />);
     
-    const usernameInput = screen.getByPlaceholderText(/username/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
+    const usernameInput = screen.getByLabelText(/^username$/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
     const loginButton = screen.getByRole('button', { name: /sign in/i });
 
     await userEvent.type(usernameInput, 'testuser');
@@ -115,8 +114,8 @@ describe('Login Functionality', () => {
 
     render(<App />);
     
-    const usernameInput = screen.getByPlaceholderText(/username/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
+    const usernameInput = screen.getByLabelText(/^username$/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
     const loginButton = screen.getByRole('button', { name: /sign in/i });
 
     await userEvent.type(usernameInput, 'wronguser');
@@ -143,36 +142,19 @@ describe('Login Functionality', () => {
 
 describe('Logout Functionality', () => {
   test('allows user to logout', async () => {
-    // Mock authenticated state
-    localStorageMock.getItem.mockImplementation((key) => {
-      if (key === 'token') return 'fake-token';
-      if (key === 'user') return JSON.stringify({ username: 'testuser', role: 'admin' });
-      return null;
-    });
+    storeSession();
 
     render(<App />);
 
-    // Look for logout button (may need to adjust selector based on actual implementation)
-    const logoutButton = screen.queryByText(/logout/i);
-    
-    if (logoutButton) {
-      await userEvent.click(logoutButton);
-      
-      await waitFor(() => {
-        expect(localStorageMock.removeItem).toHaveBeenCalledWith('token');
-      });
-    }
+    await userEvent.click(screen.getByRole('button', { name: /logout/i }));
+    expect(localStorage.getItem('dms_auth_token')).toBeNull();
+    expect(localStorage.getItem('dms_auth_user')).toBeNull();
   });
 });
 
 describe('Records Management', () => {
   beforeEach(() => {
-    // Mock authenticated state
-    localStorageMock.getItem.mockImplementation((key) => {
-      if (key === 'token') return 'fake-token';
-      if (key === 'user') return JSON.stringify({ username: 'admin', role: 'admin' });
-      return null;
-    });
+    storeSession();
 
     fetch.mockResolvedValue({
       ok: true,
@@ -184,28 +166,24 @@ describe('Records Management', () => {
     const mockRecords = [
       {
         id: 1,
-        controlNumber: 'IT-2026-001',
-        section: 'IT',
+        mcCtrlNo: 'MC-2026-001',
+        sectionCtrlNo: 'INVES-2026-001',
+        section: 'INVES',
         dateReceived: '2026-02-18',
-        from: 'Test User',
-        nature: 'Test Record',
+        fromValue: 'Test User',
+        subjectText: 'Test Record',
         actionTaken: 'Pending'
       }
     ];
 
-    fetch.mockResolvedValueOnce({
+    fetch.mockImplementation(async url => ({
       ok: true,
-      json: async () => mockRecords,
-    });
+      json: async () => url === '/records' ? { records: mockRecords } : {},
+    }));
 
     render(<App />);
 
-    await waitFor(() => {
-      expect(fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/records'),
-        expect.any(Object)
-      );
-    });
+    expect(await screen.findByText('MC-2026-001')).toBeInTheDocument();
   });
 
   test('handles record search functionality', async () => {
@@ -223,23 +201,15 @@ describe('Records Management', () => {
   test('allows filtering by section', async () => {
     render(<App />);
 
-    // Look for section filter dropdown
-    const sectionFilter = screen.queryByLabelText(/section/i) || 
-                          screen.queryByText(/all sections/i);
-    
-    if (sectionFilter) {
-      fireEvent.click(sectionFilter);
-    }
+    const sectionFilter = screen.getByDisplayValue('All Sections');
+    await userEvent.selectOptions(sectionFilter, 'INVES');
+    expect(sectionFilter).toHaveValue('INVES');
   });
 });
 
 describe('Form Validation', () => {
   beforeEach(() => {
-    localStorageMock.getItem.mockImplementation((key) => {
-      if (key === 'token') return 'fake-token';
-      if (key === 'user') return JSON.stringify({ username: 'admin', role: 'admin' });
-      return null;
-    });
+    storeSession();
 
     fetch.mockResolvedValue({
       ok: true,
@@ -271,22 +241,15 @@ describe('Form Validation', () => {
   test('validates date format', async () => {
     render(<App />);
 
-    const dateInput = screen.queryByLabelText(/date received/i);
-    
-    if (dateInput) {
-      await userEvent.type(dateInput, 'invalid-date');
-      // Should show validation error
-    }
+    const dateInput = screen.getByLabelText(/^date received$/i);
+    fireEvent.change(dateInput, { target: { value: 'invalid-date' } });
+    expect(dateInput).toHaveValue('');
   });
 });
 
 describe('Error Handling', () => {
   test('displays error message when API fails', async () => {
-    localStorageMock.getItem.mockImplementation((key) => {
-      if (key === 'token') return 'fake-token';
-      if (key === 'user') return JSON.stringify({ username: 'admin', role: 'admin' });
-      return null;
-    });
+    storeSession();
 
     fetch.mockRejectedValueOnce(new Error('Network error'));
 
@@ -300,7 +263,6 @@ describe('Error Handling', () => {
   });
 
   test('handles unauthorized access gracefully', async () => {
-    localStorageMock.getItem.mockReturnValue(null);
 
     render(<App />);
 
@@ -313,8 +275,8 @@ describe('Accessibility', () => {
   test('login form has proper labels', () => {
     render(<App />);
     
-    const usernameInput = screen.getByPlaceholderText(/username/i);
-    const passwordInput = screen.getByPlaceholderText(/password/i);
+    const usernameInput = screen.getByLabelText(/^username$/i);
+    const passwordInput = screen.getByLabelText(/^password$/i);
     
     expect(usernameInput).toBeInTheDocument();
     expect(passwordInput).toBeInTheDocument();
