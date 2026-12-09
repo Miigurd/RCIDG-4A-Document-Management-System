@@ -157,7 +157,7 @@ const DEFAULT_FROM = {
   ADM: 'ARMD',
   PCR: 'PCRS',
   ISO: 'ISO',
-  PMSU: 'PMSU',
+  PSMU: 'PSMU',
 };
 
 const DEFAULT_RECEIVED_BY = {
@@ -167,7 +167,7 @@ const DEFAULT_RECEIVED_BY = {
   ADM: ['NUP San Pedro', 'PMSG Foncardas'],
   PCR: [],
   ISO: ['NUP Tala'],
-  PMSU: [],
+  PSMU: [],
 };
 
 function signToken(user) {
@@ -186,7 +186,8 @@ function authMiddleware(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
     req.user = jwt.verify(token, jwtSecret);
-    req.user.sections = parseSections(req.user.section);
+    req.user.sections = parseSections(req.user.section).map(normalizeSection);
+    req.user.section = serializeSections(req.user.sections);
     return next();
   } catch (err) {
     return res.status(401).json({ error: 'Invalid token' });
@@ -225,6 +226,10 @@ function parseSections(value) {
 function serializeSections(arr) {
   if (!arr || arr.length === 0) return null;
   return arr.length === 1 ? arr[0] : JSON.stringify(arr);
+}
+
+function normalizeSection(section) {
+  return section === 'PMSU' ? 'PSMU' : section;
 }
 
 function validateInput(schema) {
@@ -381,10 +386,10 @@ function validateFieldLengths(payload) {
   return errors;
 }
 
-// PMSU uses YYYY-MMDD. Other sections use YYMMDD.
+// PSMU uses YYYY-MMDD. Other sections use YYMMDD.
 function formatSectionCtrlNo(prefix, section, dateStr, seq) {
   const compactDate = dateStr.replace(/-/g, '');
-  const date = section === 'PMSU'
+  const date = section === 'PSMU'
     ? `${compactDate.slice(0, 4)}-${compactDate.slice(4)}`
     : compactDate.slice(2);
   const padded = String(seq).padStart(2, '0');
@@ -442,7 +447,7 @@ app.get('/users/me', authMiddleware, (req, res) => {
 });
 
 app.get('/sections', (_req, res) => {
-  res.json({ sections: ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PMSU'] });
+  res.json({ sections: ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PSMU'] });
 });
 
 async function getNextControlNumbers(section, dateReceived, preview = false) {
@@ -972,7 +977,7 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
   // Collect rows matching the requested section
   const rows = lines
     .map(l => parseCSVLine(l))
-    .filter(cols => cols.length > 2 && cols[2].trim().toUpperCase() === sectionUpper);
+    .filter(cols => cols.length > 2 && normalizeSection(cols[2].trim().toUpperCase()) === sectionUpper);
 
   // Get existing ctrl nos to skip duplicates
   const existing = await db.listRecords({ section });
@@ -983,7 +988,7 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
   for (const cols of rows) {
     const mcCtrlNo       = cols[0]  || '';
     const sectionCtrlNo  = cols[1]  || '';
-    const sec            = cols[2]  || section;
+    const sec            = sectionUpper === 'PSMU' ? sectionUpper : (cols[2] || section);
     const dateReceived   = normalizeDate(cols[3]  || '');
     const subjectText    = cols[4]  || '';
     const fromValue      = cols[5]  || '';

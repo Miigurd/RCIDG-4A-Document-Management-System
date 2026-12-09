@@ -234,6 +234,28 @@ async function initDb() {
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_recordId ON audit_logs(recordId);`);
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`);
   }
+  await migratePsmuSection();
+}
+
+async function migratePsmuSection() {
+  const client = isSqlite ? null : await pgPool.connect();
+  const run = client ? sql => client.query(sql) : runSqlite;
+  try {
+    await run(isSqlite ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    try {
+      for (const table of ['records', 'counters', 'audit_logs', 'users']) {
+        await run(`UPDATE ${table} SET section = 'PSMU' WHERE section = 'PMSU'`);
+      }
+      await run(`UPDATE users SET section = REPLACE(section, '"PMSU"', '"PSMU"')
+        WHERE section LIKE '[%"PMSU"%'`);
+      await run('COMMIT');
+    } catch (error) {
+      await run('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    client?.release();
+  }
 }
 
 function runSqlite(sql, params = []) {

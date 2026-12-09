@@ -4,7 +4,7 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 ## Run this local copy
 
-Open `scripts/windows/start-dms-production.bat` and visit <http://localhost:5000>. The launcher expects the production build and both dependency trees to be installed. Run one instance on port 5000 at a time.
+Open `scripts/windows/start-dms-production.bat` and visit <http://192.168.100.166:5000>. The launcher expects the production build and both dependency trees to be installed. Run one instance on port 5000 at a time.
 
 ## Set up a fresh checkout
 

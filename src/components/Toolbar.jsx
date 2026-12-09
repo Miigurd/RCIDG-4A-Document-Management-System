@@ -97,23 +97,14 @@ export default function Toolbar({
     <div className="toolbar">
 
       {/* Row 1 — Search + Filters */}
-      <div className="toolbar__row toolbar__row--main">
-        <div className="toolbar__search-wrap">
-          <input
-            className="toolbar__input"
-            placeholder="Search records…"
-            value={searchLocal}
-            onChange={handleSearchChange}
-            title="Smart search: type freely, or prefix with ctrl: subject: from: by: status: unit: to target a specific field. Multiple terms are AND-coupled."
-          />
-          <span className="toolbar__count">
-            {shownCount === totalCount
-              ? `${totalCount} record${totalCount !== 1 ? 's' : ''}`
-              : `${shownCount} of ${totalCount}`}
-          </span>
-        </div>
-
-        {apiError && <div className="form-panel__error">{apiError}</div>}
+      <div className="toolbar__row toolbar__row--main toolbar__row--records">
+        <input
+          className="toolbar__input"
+          placeholder="Search records…"
+          value={searchLocal}
+          onChange={handleSearchChange}
+          title="Smart search: type freely, or prefix with ctrl: subject: from: by: status: unit: to target a specific field. Multiple terms are AND-coupled."
+        />
 
         <select
           value={filterSection}
@@ -197,6 +188,12 @@ export default function Toolbar({
             Clear Filters
           </button>
         )}
+        <span className="toolbar__count">
+          {shownCount === totalCount
+            ? `${totalCount} record${totalCount !== 1 ? 's' : ''}`
+            : `${shownCount} of ${totalCount}`}
+        </span>
+        {apiError && <div className="form-panel__error">{apiError}</div>}
       </div>
 
       {/* Row 2 — Exports + Refresh */}
