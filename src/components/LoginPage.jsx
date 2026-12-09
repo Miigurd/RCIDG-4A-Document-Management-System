@@ -18,9 +18,9 @@ export default function LoginPage({
       <div className="login__panel">
         <div className="login__card">
           <div className="seal-wrap">
-            <img className="login__seal" src={logo} alt="CIDG RFU 4A Seal" />
+            <img className="login__seal" src={logo} alt="RCIDG 4A Seal" />
           </div>
-          <h1>CIDG RFU 4A</h1>
+          <h1>RCIDG 4A</h1>
           <p className="login__subtitle">Document Management System</p>
           <form className="login__form">
             {apiError && <div className="form-panel__error">{apiError}</div>}

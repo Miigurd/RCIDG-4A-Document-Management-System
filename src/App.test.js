@@ -29,7 +29,7 @@ beforeEach(() => {
 describe('App Component - Initial Render', () => {
   test('renders login screen when not authenticated', () => {
     render(<App />);
-    expect(screen.getByRole('heading', { name: /cidg rfu 4a/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /rcidg 4a/i })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 
@@ -330,7 +330,7 @@ describe('Accessibility', () => {
   test('headings are properly structured', () => {
     render(<App />);
     
-    const mainHeading = screen.getByRole('heading', { name: /cidg rfu 4a/i });
+    const mainHeading = screen.getByRole('heading', { name: /rcidg 4a/i });
     expect(mainHeading).toBeInTheDocument();
   });
 });
