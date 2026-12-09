@@ -26,5 +26,5 @@ if errorlevel 1 exit /b 1
 
 echo Restarting DMS Production...
 taskkill /FI "WINDOWTITLE eq DMS Production*" /T /F >nul 2>nul
-start "DMS Production" /D "%CD%\server" cmd /k "npm start"
+start "DMS Production" /D "%CD%" cmd /k "npm run start:live"
 exit /b %errorlevel%

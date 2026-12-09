@@ -1,5 +1,8 @@
 const path = require('path');
 const fs = require('fs');
+const os = require('node:os');
+const live = process.argv.includes('--live');
+if (live) process.env.NODE_ENV = 'production';
 const express = require('express');
 const cors = require('cors');
 const jwt = require('jsonwebtoken');
@@ -1219,11 +1222,12 @@ async function startServer() {
   const allowedOrigins = process.env.ALLOWED_ORIGINS
     ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
     : ['http://localhost:3000', 'http://localhost:5000'];
-  const networkOrigin = allowedOrigins.find((origin) => !origin.includes('localhost')) || `http://localhost:${port}`;
   
   // Serve React build files in production (after all API routes)
   const buildPath = process.env.DMS_BUILD_DIR || path.join(__dirname, '..', 'build');
-  if (fs.existsSync(buildPath)) {
+  const sendLiveIndex = live && require('../scripts/live-frontend')(app, express);
+  const serveBuild = !live && fs.existsSync(buildPath);
+  if (serveBuild) {
     app.use(
       express.static(buildPath, {
         setHeaders: (res, filePath) => {
@@ -1233,7 +1237,8 @@ async function startServer() {
         },
       })
     );
-
+  }
+  if (live || serveBuild) {
     // Send all non-API requests to React app
     // NOTE: Express 5 (path-to-regexp) does not accept the legacy "*" route.
     // Use a regex catch-all instead.
@@ -1243,14 +1248,22 @@ async function startServer() {
         return next();
       }
       res.setHeader('Cache-Control', 'no-store');
+      if (live) return sendLiveIndex(req, res, next);
       res.sendFile(path.join(buildPath, 'index.html'));
     });
   }
   
   server = app.listen(port, host, () => {
-    console.log(`API listening on ${host}:${port} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
-    console.log(`Local:   http://localhost:${port}`);
-    console.log(`Network: ${networkOrigin}`);
+    const boundPort = server.address().port;
+    console.log(`API listening on ${host}:${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
+    console.log(`Local:   http://localhost:${boundPort}`);
+    const addresses = Object.values(os.networkInterfaces()).flat()
+      .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
+      .map(entry => entry.address);
+    for (const address of new Set(addresses)) {
+      console.log(`Network: http://${address}:${boundPort}`);
+    }
+    if (!addresses.length) console.log('Network: no active IPv4 network address');
   });
   
   // Initialize Socket.IO

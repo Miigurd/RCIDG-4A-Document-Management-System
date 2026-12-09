@@ -4,7 +4,9 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 ## Run this local copy
 
-Open `scripts/windows/start-dms-production.bat` and visit <http://192.168.100.166:5000>. The launcher expects the production build and both dependency trees to be installed. Run one instance on port 5000 at a time.
+Open `scripts/windows/start-dms-production.bat` or run `npm run start:live` from the repository root on Windows. Open the printed Local URL on the server. From another computer, use the Network URL for the adapter it can reach. The port comes from `PORT` in `server/.env` and defaults to 5000.
+
+With both dependency trees installed, this launcher compiles the frontend on startup. Saving a React, CSS, or public asset change automatically rebuilds the frontend and reloads open pages after a successful compile. Saving server code restarts the API. Keep the launcher window open. For a deployment that serves a fixed build, use the build and start commands below.
 
 ## Set up a fresh checkout
 
