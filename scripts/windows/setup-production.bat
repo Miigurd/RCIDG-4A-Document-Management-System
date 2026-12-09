@@ -50,7 +50,7 @@ echo ================================================
 echo.
 echo Next steps:
 echo  1. Double-click: start-dms-production.bat
-echo  2. Open browser to: http://localhost:5000
+echo  2. Open browser to: http://192.168.100.166:5000
 echo.
 echo Optional:
 echo  - Create desktop shortcut to start-dms-production.bat

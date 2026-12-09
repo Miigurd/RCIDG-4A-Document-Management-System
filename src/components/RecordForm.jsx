@@ -213,7 +213,8 @@ export default function RecordForm({
                 type="text"
                 placeholder="Enter name"
                 value={recordForm.receivedByCustom}
-                onChange={(e) => setRecordForm((prev) => ({ ...prev, receivedByCustom: e.target.value }))}
+                className={getFieldClass('receivedByCustom')}
+                onChange={(e) => handleFieldChange('receivedByCustom', e.target.value)}
               />
             </label>
           )}

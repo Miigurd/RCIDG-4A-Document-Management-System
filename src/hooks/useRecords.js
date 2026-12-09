@@ -74,9 +74,11 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
   // The <select> will *display* the first option even if state is "".
   // But validation checks state, so we must initialize it.
   useEffect(() => {
-    const opts = RECEIVED_BY[recordForm.section] || [];
-    if (!recordForm.receivedBy && opts.length > 0) {
-      setRecordForm((prev) => (prev.receivedBy ? prev : { ...prev, receivedBy: opts[0] }));
+    if (!recordForm.receivedBy) {
+      setRecordForm((prev) => (prev.receivedBy ? prev : {
+        ...prev,
+        receivedBy: RECEIVED_BY[prev.section]?.[0] || 'User Input',
+      }));
       setFormErrors((prev) => {
         const { receivedBy: _rb, ...rest } = prev;
         return rest;
@@ -198,7 +200,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
     if (recordForm.fromValue === 'User Input' && !recordForm.fromCustom) errors.fromValue = 'Please enter a custom from value.';
     if (!recordForm.targetDate) errors.targetDate = 'Target date is required.';
     if (!recordForm.receivedBy) errors.receivedBy = 'Received by is required.';
-    if (recordForm.receivedBy === 'User Input' && !recordForm.receivedByCustom) errors.receivedBy = 'Please enter a name for received by.';
+    if (recordForm.receivedBy === 'User Input' && !recordForm.receivedByCustom.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
     if (recordForm.actionTaken === 'User Input' && !recordForm.actionTakenCustom) errors.actionTaken = 'Please enter a custom action taken value.';
     if (!recordForm.concernedUnits) errors.concernedUnits = 'Concerned unit is required.';
     if (recordForm.concernedUnits === 'User Input' && !recordForm.concernedUnitsCustom) errors.concernedUnits = 'Please enter a custom concerned unit value.';
@@ -239,7 +241,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       const { subjectFile, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, ...payload } = recordForm;
       const resolvedFrom = recordForm.fromValue === 'User Input' ? recordForm.fromCustom : recordForm.fromValue;
       const resolvedConcernedUnits = recordForm.concernedUnits === 'User Input' ? recordForm.concernedUnitsCustom : recordForm.concernedUnits;
-      const resolvedReceivedBy = recordForm.receivedBy === 'User Input' ? recordForm.receivedByCustom : recordForm.receivedBy;
+      const resolvedReceivedBy = recordForm.receivedBy === 'User Input' ? recordForm.receivedByCustom.trim() : recordForm.receivedBy;
       const resolvedActionTaken = recordForm.actionTaken === 'User Input' ? recordForm.actionTakenCustom : recordForm.actionTaken;
       const created = await apiFetch('/records', {
         method: 'POST',
