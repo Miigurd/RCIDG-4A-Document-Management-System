@@ -290,6 +290,9 @@ async function initDb() {
       'CREATE TABLE IF NOT EXISTS recovery_notices(user_id INTEGER NOT NULL, created TEXT NOT NULL, completed_by TEXT)',
     );
     await query(
+      'CREATE TABLE IF NOT EXISTS owner_activation (id INTEGER PRIMARY KEY CHECK (id = 1), user_id INTEGER NOT NULL, operator TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0)',
+    );
+    await query(
       'CREATE TABLE IF NOT EXISTS security_events (actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, occurred TEXT NOT NULL)',
     );
   });

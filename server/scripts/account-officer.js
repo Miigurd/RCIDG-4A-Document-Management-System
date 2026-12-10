@@ -5,9 +5,9 @@ const { issue, audit, lockedUser, active } = require('../lib/accountSecurity');
 const os = require('node:os');
 async function main() {
   const [action, username, reference] = process.argv.slice(2);
-  if (!username || !reference || !['bootstrap', 'request', 'approve'].includes(action))
+  if (!username || !reference || !['bootstrap', 'request', 'approve', 'owner-activate'].includes(action))
     throw Error(
-      'Usage: node scripts/account-officer.js bootstrap|request|approve username case-reference',
+      'Usage: node server/scripts/account-officer.js bootstrap|request|approve|owner-activate username case-reference',
     );
   const operator =
     process.platform === 'win32'
@@ -20,14 +20,43 @@ async function main() {
     .split(',')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
-  if (!allowed.includes(operator.toLowerCase()))
+  if (action === 'owner-activate') {
+    if (operator.toLowerCase() !== process.env.DMS_SYSTEM_OWNER?.trim().toLowerCase())
+      throw Error('This OS identity is not the configured DMS system owner.');
+  } else if (!allowed.includes(operator.toLowerCase())) {
     throw Error('This OS identity is not a designated recovery officer.');
+  }
   await initDb();
   const result = await performAction(action, username, reference, operator);
   console.log(result);
 }
 async function performAction(action, username, reference, operator) {
   return db.securityTransaction(async (q) => {
+    if (action === 'owner-activate') {
+      if (username !== 'admin') throw Error('Owner activation is limited to the existing admin account.');
+      const admin = await lockedUser(q, 'username', username);
+      if (!active(admin) || admin.role !== 'MC' || !admin.pending || JSON.parse(admin.keys_json).length) {
+        throw Error('An enabled admin account awaiting initial MC enrollment is required.');
+      }
+      const mcAccounts = await q("SELECT * FROM users WHERE role='MC' AND pending=0");
+      if (mcAccounts.some((u) => active(u) && JSON.parse(u.keys_json).length)) {
+        throw Error('An enrolled MC can already issue activation codes.');
+      }
+      const [record] = await q('SELECT * FROM owner_activation WHERE id=1');
+      if (record && (record.completed || record.user_id !== admin.id || record.operator !== operator)) {
+        throw Error('One-time owner activation is unavailable.');
+      }
+      const [ticket] = await q('SELECT user_id FROM account_codes WHERE user_id=? AND expires>?', [
+        admin.id,
+        new Date().toISOString(),
+      ]);
+      if (ticket) throw Error('A valid admin activation code has already been issued.');
+      if (!record) {
+        await q('INSERT INTO owner_activation(id,user_id,operator) VALUES(1,?,?)', [admin.id, operator]);
+      }
+      await audit(q, operator, username, 'owner activation authorized: ' + reference);
+      return issue(q, admin, 'activate', operator);
+    }
     if (action === 'bootstrap') {
       // Serialize first-account provisioning even when the table is empty.
       if (!require('../lib/db').isSqlite) await q('LOCK TABLE users IN EXCLUSIVE MODE');

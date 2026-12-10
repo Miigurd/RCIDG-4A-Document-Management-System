@@ -173,4 +173,33 @@ describe('account management', () => {
     expect(migrated.password).toBe('!');
     expect(migrated.session_version).toBeGreaterThan(user.session_version);
   });
+
+  test('owner activation is scoped to a locked-out admin and leaves an audit record', async () => {
+    const { performAction } = require('../scripts/account-officer');
+    const activate = (name = 'admin', operator = 'system owner') =>
+      performAction('owner-activate', name, 'owner-01', operator);
+    await expect(activate('NUP Tala')).rejects.toThrow('limited to the existing admin');
+    await expect(activate()).rejects.toThrow('awaiting initial MC enrollment');
+
+    await db.securityTransaction(q =>
+      q("UPDATE users SET pending=1, keys_json='[]' WHERE username='admin'"),
+    );
+    const outcomes = await Promise.allSettled([activate(), activate()]);
+    expect(outcomes.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(outcomes.find(result => result.status === 'rejected').reason.message).toMatch(/already been issued/);
+    const { code } = outcomes.find(result => result.status === 'fulfilled').value;
+    const start = await post('/auth/activate', { username: 'admin', code, password });
+    expect(start.body.enroll).toBe(true);
+    expect(start.body.token).toBeUndefined();
+    const events = await db.securityTransaction(q =>
+      q('SELECT actor, subject, action FROM security_events WHERE action=?', [
+        'owner activation authorized: owner-01',
+      ]),
+    );
+    expect(events).toEqual([
+      { actor: 'system owner', subject: 'admin', action: 'owner activation authorized: owner-01' },
+    ]);
+    await db.securityTransaction(q => q('UPDATE owner_activation SET completed=1 WHERE id=1'));
+    await expect(activate()).rejects.toThrow('unavailable');
+  });
 });

@@ -364,6 +364,15 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
         );
         await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
         await audit(q, u.username, u.username, purpose + ' completed');
+        if (purpose === 'activate') {
+          const [ownerActivation] = await q(
+            'UPDATE owner_activation SET completed=1 WHERE user_id=? AND completed=0 RETURNING operator',
+            [u.id],
+          );
+          if (ownerActivation) {
+            await audit(q, ownerActivation.operator, u.username, 'one-time owner activation completed');
+          }
+        }
         if (purpose !== 'activate')
           await q('INSERT INTO recovery_notices(user_id,created,completed_by) VALUES(?,?,NULL)', [
             u.id,
