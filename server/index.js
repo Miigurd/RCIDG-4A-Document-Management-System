@@ -16,6 +16,7 @@ require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { db, initDb, isSqlite } = require('./lib/db');
 const { seedUsers, retireDefaultPasswords } = require('./lib/seedUsers');
+const { transportOptions } = require('./lib/transport');
 
 const security = require('./lib/accountSecurity');
 const app = express();
@@ -1287,12 +1288,13 @@ let server;
 let io;
 
 async function startServer() {
+  const { host, origin, createListener } = transportOptions(process.env, __dirname);
+  const listener = createListener?.(app);
   await initDb();
   const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
   if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers();
   else await retireDefaultPasswords();
   const port = Number(process.env.PORT || 5000);
-  const host = '0.0.0.0'; // Listen on all network interfaces
   const allowedOrigins = process.env.ALLOWED_ORIGINS
     ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
     : ['http://localhost:3000', 'http://localhost:5000'];
@@ -1327,20 +1329,23 @@ async function startServer() {
     });
   }
   
-  server = app.listen(port, host, () => {
+  server = listener || require('node:http').createServer(app);
+  server.listen(port, host, () => {
     const boundPort = server.address().port;
     console.log(`API listening on ${host}:${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
-    console.log(`Local:   http://localhost:${boundPort}`);
+    if (origin) console.log(`DMS URL: ${origin.origin}`);
+    else console.log(`Local:   http://localhost:${boundPort}`);
     const addresses = Object.values(os.networkInterfaces()).flat()
       .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
       .map(entry => entry.address);
-    for (const address of new Set(addresses)) {
+    for (const address of origin || host !== '0.0.0.0' ? [] : new Set(addresses)) {
       console.log(`Network: http://${address}:${boundPort}`);
     }
     if (!addresses.length) console.log('Network: no active IPv4 network address');
     if (live && process.env.DMS_LAUNCH_PIPE) {
       const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
-      notice.on('connect', () => notice.end(`http://${addresses[0] || 'localhost'}:${boundPort}`));
+      const launchUrl = origin?.origin || `http://${host === '0.0.0.0' ? addresses[0] || 'localhost' : 'localhost'}:${boundPort}`;
+      notice.on('connect', () => notice.end(launchUrl));
       // The launcher closes its pipe after the first start. Watch restarts run independently.
       notice.on('error', () => {});
     }

@@ -28,6 +28,22 @@ npm --prefix server start
 
 For development, start the backend with `npm --prefix server start` and run `npm start` in a second terminal. The development server forwards API requests to port 5000.
 
+## HTTPS for network access
+
+Use one agency DNS hostname for enrollment and sign-in. Point it at the DMS server or HTTPS reverse proxy. Use a certificate whose subject alternative name covers the hostname and whose issuing authority is trusted by each client. Configure the hostname before enrolling security keys.
+
+For direct HTTPS, set the following in `server/.env`. Put the PEM certificate chain and key in the ignored `server/tls` directory and restrict access to the key to the service identity. Replace the example hostname and port with the address users will open.
+
+```dotenv
+PORT=5000
+WEBAUTHN_ORIGIN=https://dms.example.gov:5000
+ALLOWED_ORIGINS=https://dms.example.gov:5000
+DMS_TLS_CERT=./tls/fullchain.pem
+DMS_TLS_KEY=./tls/privkey.pem
+```
+
+For a reverse proxy on the same host, set `DMS_BIND_HOST=127.0.0.1`, leave both TLS paths empty, and set `WEBAUTHN_ORIGIN` and `ALLOWED_ORIGINS` to the proxy's HTTPS address. Forward the site, API, and Socket.IO requests to the backend and enable WebSocket upgrades. Keep the backend port local. For direct HTTPS, allow the configured port from the approved client network only.
+
 ## Account rollout and recovery
 
 Set `NODE_ENV=production` for an operational installation. Before upgrade, back up the database, identify the existing MC accounts and designate two agency IT recovery officers with separate OS accounts. Restrict host access, database credentials and deployment configuration to authorized staff. Use a single application instance for security-key ceremonies. Set `WEBAUTHN_ORIGIN` to the exact HTTPS origin employees open, and include that origin in `ALLOWED_ORIGINS`. Local development supports localhost on ports 3000 and 5000. Treat any subsequent change of domain as a security-key migration.

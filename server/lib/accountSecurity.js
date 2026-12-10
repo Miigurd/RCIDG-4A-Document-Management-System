@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
 const webauthn = require('@simplewebauthn/server');
 const { db, isSqlite } = require('./db');
+const { configuredOrigin } = require('./transport');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const secret = () => crypto.randomBytes(24).toString('base64url');
@@ -49,10 +50,10 @@ function password(value) {
     fail('Use at least 15 characters and at most 72 UTF-8 bytes.');
   return bcrypt.hash(value, 12);
 }
-const origin = process.env.WEBAUTHN_ORIGIN || 'http://localhost:3000';
-const rpID = new URL(origin).hostname;
-const expectedOrigins = process.env.WEBAUTHN_ORIGIN
-  ? origin
+const origin = configuredOrigin(process.env.WEBAUTHN_ORIGIN);
+const rpID = origin?.hostname || 'localhost';
+const expectedOrigins = origin
+  ? origin.origin
   : ['http://localhost:3000', 'http://localhost:5000'];
 const challenges = new Map();
 function challengeId(data) {
