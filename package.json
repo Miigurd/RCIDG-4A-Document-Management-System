@@ -5,7 +5,7 @@
   "private": true,
   "dependencies": {
     "@simplewebauthn/browser": "^13.3.0",
-    "jspdf": "^4.1.0",
+    "jspdf": "4.2.1",
     "jspdf-autotable": "^5.0.7",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
@@ -51,5 +51,10 @@
     "webpack": "^5.105.0",
     "webpack-dev-middleware": "^5.3.4"
   },
-  "proxy": "http://127.0.0.1:5000"
+  "proxy": "http://127.0.0.1:5000",
+  "overrides": {
+    "sockjs": {
+      "websocket-driver": "0.8.3"
+    }
+  }
 }

@@ -706,16 +706,22 @@ async function listRecords(filters = {}) {
     }
     return await allSqlite(`SELECT * FROM records WHERE ${baseWhere} ORDER BY dateReceived ASC;`);
   }
-  if (sectionList) {
-    const ph = sectionList.map((_, i) => `$${i + 1}`).join(', ');
-    const result = await pgPool.query(
-      `SELECT * FROM records WHERE mcCtrlNo IS NOT NULL AND BTRIM(mcCtrlNo) <> '' AND sectionCtrlNo IS NOT NULL AND BTRIM(sectionCtrlNo) <> '' AND section IS NOT NULL AND BTRIM(section) <> '' AND section IN (${ph}) ORDER BY dateReceived ASC;`,
-      sectionList
-    );
-    return result.rows;
-  }
+  // PostgreSQL folds unquoted identifiers to lowercase. Keep the record fields
+  // consumed by the list, search, statistics, and workbook in the API's casing.
+  const fields = ['mcCtrlNo', 'sectionCtrlNo', 'dateReceived', 'subjectText', 'subjectFileUrl',
+    'fromValue', 'fromType', 'targetDate', 'targetDateMode', 'receivedBy', 'actionTaken',
+    'concernedUnits', 'dateSent', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'];
+  const aliases = fields.map(field => field + ' AS "' + field + '"').join(', ');
+  const sectionClause = sectionList
+    ? ' AND section IN (' + sectionList.map((_, index) => '$' + (index + 1)).join(', ') + ')'
+    : '';
   const result = await pgPool.query(
-    "SELECT * FROM records WHERE mcCtrlNo IS NOT NULL AND BTRIM(mcCtrlNo) <> '' AND sectionCtrlNo IS NOT NULL AND BTRIM(sectionCtrlNo) <> '' AND section IS NOT NULL AND BTRIM(section) <> '' ORDER BY dateReceived ASC;"
+    `SELECT *, ${aliases} FROM records
+     WHERE mcCtrlNo IS NOT NULL AND BTRIM(mcCtrlNo) <> ''
+       AND sectionCtrlNo IS NOT NULL AND BTRIM(sectionCtrlNo) <> ''
+       AND section IS NOT NULL AND BTRIM(section) <> ''
+     ${sectionClause} ORDER BY dateReceived ASC`,
+    sectionList || []
   );
   return result.rows;
 }

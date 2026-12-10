@@ -561,18 +561,42 @@ app.post('/records', authMiddleware, denyViewer, async (req, res) => {
   res.json(recordWithRemarks);
 });
 
-app.get('/records', authMiddleware, async (req, res) => {
-  const { section, page = '1', limit = '1000' } = req.query;
+async function visibleRecords(req) {
+  const { section, startDate, endDate, actionTaken, search } = req.query;
   const filters = {};
   if (req.user.role === 'SECTION') {
-    const userSections = req.user.sections;
-    if (userSections.length === 1) filters.section = userSections[0];
-    else if (userSections.length > 1) filters.sections = userSections;
+    const allowed = req.user.sections;
+    if (!allowed.length || (section && section !== 'ALL' && !allowed.includes(section))) return [];
+    filters.sections = section && section !== 'ALL' ? [section] : allowed;
   } else if (section && section !== 'ALL') {
     filters.section = section;
   }
-  const allRecords = await db.listRecords(filters);
-  
+  const rows = await db.listRecords(filters);
+  const term = typeof search === 'string' ? search.trim().toLowerCase() : '';
+  return rows.filter(row => {
+    if ((startDate && row.dateReceived < startDate) || (endDate && row.dateReceived > endDate)) return false;
+    if (actionTaken && row.actionTaken !== actionTaken) return false;
+    return !term || [row.mcCtrlNo, row.sectionCtrlNo, row.section, row.subjectText, row.fromValue,
+      row.receivedBy, row.actionTaken, row.remarks, row.concernedUnits].some(value =>
+        String(value ?? '').toLowerCase().includes(term));
+  });
+}
+
+app.get('/records/stats', authMiddleware, asyncHandler(async (req, res) => {
+  const rows = await visibleRecords(req);
+  const bySection = Object.create(null);
+  const byActionTaken = Object.create(null);
+  for (const row of rows) {
+    bySection[row.section] = (bySection[row.section] || 0) + 1;
+    const action = row.actionTaken || 'Unspecified';
+    byActionTaken[action] = (byActionTaken[action] || 0) + 1;
+  }
+  res.json({ totalRecords: rows.length, bySection, byActionTaken });
+}));
+
+app.get('/records', authMiddleware, async (req, res) => {
+  const allRecords = await visibleRecords(req);
+
   // Return all records without pagination limit
   res.json({
     records: allRecords.map((row) => ({
