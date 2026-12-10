@@ -104,6 +104,19 @@ export default function UserManagement({
     }
   };
 
+  const issueAccessCode = async (user, replaceAuthenticator = false) => {
+    setFormError('');
+    try {
+      const result = await makeApiFetch(authToken)('/users/' + user.id + '/code', {
+        method: 'POST',
+        body: JSON.stringify({ replaceAuthenticator }),
+      });
+      setIssued({ username: user.username, code: result.code });
+    } catch (error) {
+      setFormError(error.message);
+    }
+  };
+
   return (
     <div className="user-management">
       {notices.map((n) => (
@@ -205,22 +218,13 @@ export default function UserManagement({
                     </td>
                     <td className="user-management__actions">
                       {isActive && (user.pending || user.role !== 'MC') ? (
-                        <button
-                          onClick={async () => {
-                            try {
-                              const result = await makeApiFetch(authToken)(
-                                '/users/' + user.id + '/code',
-                                { method: 'POST' },
-                              );
-                              setIssued({ username: user.username, code: result.code });
-                            } catch (err) {
-                              setFormError(err.message);
-                            }
-                          }}
-                        >
+                        <button onClick={() => issueAccessCode(user)}>
                           {user.pending ? 'Reissue activation code' : 'Initiate password reset'}
                         </button>
                       ) : null}
+                      {isActive && !user.pending && user.role !== 'MC' && (
+                        <button onClick={() => issueAccessCode(user, true)}>Recover lost authenticator</button>
+                      )}
                       <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
                         Edit
                       </button>

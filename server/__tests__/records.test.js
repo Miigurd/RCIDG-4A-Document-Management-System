@@ -34,7 +34,8 @@ describe('Records API', () => {
     authToken = loginResponse.body.token;
     testRecordId = await createRecord(fixture);
     otherRecordId = await createRecord({ section: 'OPN', dateReceived: '2025-11-01', subjectText: 'Earlier record', actionTaken: 'FILED' });
-    const sectionLogin = await request(app).post('/auth/login').send({username:'NUP Tala - INVES', password:'password'}).expect(200);
+    const sectionLogin = await require('./loginMc').login(app, 'NUP Tala - INVES', 'password');
+    expect(sectionLogin.status).toBe(200);
     sectionToken = sectionLogin.body.token;
   });
 

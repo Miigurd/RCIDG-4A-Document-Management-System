@@ -35,11 +35,11 @@ async function performAction(action, username, reference, operator) {
     if (action === 'owner-activate') {
       if (username !== 'admin') throw Error('Owner activation is limited to the existing admin account.');
       const admin = await lockedUser(q, 'username', username);
-      if (!active(admin) || admin.role !== 'MC' || !admin.pending || JSON.parse(admin.keys_json).length) {
-        throw Error('An enabled admin account awaiting initial MC enrollment is required.');
+      if (!active(admin) || admin.role !== 'MC' || !admin.pending || admin.totp_secret) {
+        throw Error('An enabled admin account awaiting initial authenticator enrollment is required.');
       }
       const mcAccounts = await q("SELECT * FROM users WHERE role='MC' AND pending=0");
-      if (mcAccounts.some((u) => active(u) && JSON.parse(u.keys_json).length)) {
+      if (mcAccounts.some((u) => active(u) && u.totp_secret)) {
         throw Error('An enrolled MC can already issue activation codes.');
       }
       const [record] = await q('SELECT * FROM owner_activation WHERE id=1');
@@ -71,7 +71,7 @@ async function performAction(action, username, reference, operator) {
       return issue(q, u, 'activate', operator);
     }
     const u = await lockedUser(q, 'username', username);
-    if (!active(u) || (u.role !== 'MC' && !JSON.parse(u.keys_json).length)) throw Error('An enabled account with an MFA requirement is required.');
+    if (!active(u) || (u.role !== 'MC' && !u.totp_secret)) throw Error('An enabled account with an MFA requirement is required.');
     await q(
       'CREATE TABLE IF NOT EXISTS officer_requests(user_id INTEGER PRIMARY KEY, officer TEXT, reference TEXT, expires TEXT, version INTEGER)',
     );
@@ -98,7 +98,7 @@ async function performAction(action, username, reference, operator) {
       [u.id],
     );
     await audit(q, operator, username, 'recovery approved ' + reference);
-    return issue(q, u, u.pending ? 'activate' : 'recover-mc', operator);
+    return issue(q, u, u.pending ? 'activate' : 'recover-account', operator);
   });
 }
 module.exports = { performAction };

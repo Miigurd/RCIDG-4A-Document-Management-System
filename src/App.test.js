@@ -45,6 +45,41 @@ describe('App Component - Initial Render', () => {
 });
 
 describe('Login Functionality', () => {
+  test('activation replaces sign-in and returns to it after setup', async () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Activate account' }));
+
+    expect(screen.getAllByLabelText('Username')).toHaveLength(1);
+    expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'new-user' } });
+    fireEvent.change(screen.getByLabelText('Activation code'), { target: { value: 'test-code' } });
+    const password = 'a test-only password';
+    fireEvent.change(screen.getByLabelText(/^new password/i), { target: { value: password } });
+    fireEvent.change(screen.getByLabelText('Confirm password'), { target: { value: password } });
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+      enrollment: 'test-enrollment', qrCode: 'data:image/png;base64,AAAA', setupKey: 'MOCKSETUPKEY'
+    }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Set up authenticator' }));
+    await screen.findByRole('img', { name: 'Authenticator setup QR code' });
+    fireEvent.change(screen.getByLabelText('Authenticator code'), { target: { value: '012345' } });
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ backupCode: 'test-recovery-code' }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm authenticator' }));
+
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    expect(screen.getByRole('status')).toHaveTextContent('test-recovery-code');
+    expect(screen.queryByLabelText('Activation code')).not.toBeInTheDocument();
+  });
+
+  test('back to sign-in closes the activation form', () => {
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Activate account' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to sign-in' }));
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Activation code')).not.toBeInTheDocument();
+  });
+
   test('allows user to type in username field', async () => {
     render(<App />);
     const usernameInput = screen.getByLabelText(/^username$/i);
@@ -91,6 +126,7 @@ describe('Login Functionality', () => {
 
     await userEvent.type(usernameInput, 'testuser');
     await userEvent.type(passwordInput, 'password123');
+    await userEvent.type(screen.getByLabelText('Authenticator code'), '123456');
     await userEvent.click(loginButton);
 
     await waitFor(() => {
@@ -120,6 +156,7 @@ describe('Login Functionality', () => {
 
     await userEvent.type(usernameInput, 'wronguser');
     await userEvent.type(passwordInput, 'wrongpass');
+    await userEvent.type(screen.getByLabelText('Authenticator code'), '123456');
     await userEvent.click(loginButton);
 
     await waitFor(() => {

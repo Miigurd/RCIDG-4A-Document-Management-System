@@ -46,6 +46,7 @@ export function useAuth() {
   const [authToken, setAuthToken] = useState(() => loadStoredToken());
   const [username, setUsername] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [apiError, setApiError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [currentUser, setCurrentUser] = useState(() => loadStoredUser());
@@ -97,7 +98,9 @@ export function useAuth() {
     setApiError('');
     setIsLoading(true);
     try {
-      const data = await credentialRequest('/auth/login',{username:trimmedUsername,password:loginPassword});
+      const data = await credentialRequest('/auth/login', {
+        username: trimmedUsername, password: loginPassword, totpCode,
+      });
       setLoginPassword('');
 
       const loggedUser = data.user; // { username, role, section }
@@ -122,6 +125,7 @@ export function useAuth() {
     } catch (error) {
       setApiError(error.message);
     } finally {
+      setTotpCode('');
       setIsLoading(false);
     }
   };
@@ -131,6 +135,8 @@ export function useAuth() {
     setAuthToken('');
     setCurrentUser(null);
     setUsername('');
+    setLoginPassword('');
+    setTotpCode('');
     setApiError('');
     localStorage.removeItem(STORAGE_TOKEN_KEY);
     localStorage.removeItem(STORAGE_USER_KEY);
@@ -142,6 +148,8 @@ export function useAuth() {
     setUsername,
     loginPassword,
     setLoginPassword,
+    totpCode,
+    setTotpCode,
     apiError,
     setApiError,
     isLoading,

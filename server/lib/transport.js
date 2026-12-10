@@ -14,7 +14,7 @@ function configuredOrigin(value) {
     (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === 'localhost')) ||
     isIP(url.hostname.replace(/^\[|\]$/g, ''))
   ) {
-    throw new Error('WEBAUTHN_ORIGIN must be an exact HTTPS origin with a DNS name, or HTTP localhost.');
+    throw new Error('DMS_ORIGIN must be an exact HTTPS origin with a DNS name, or HTTP localhost.');
   }
   return url;
 }
@@ -41,7 +41,7 @@ function applyNetworkMode(env, args) {
       DMS_BIND_HOST: '127.0.0.1',
       DMS_TLS_CERT: '',
       DMS_TLS_KEY: '',
-      WEBAUTHN_ORIGIN: `http://localhost:${port}`,
+      DMS_ORIGIN: `http://localhost:${port}`,
       ALLOWED_ORIGINS: `http://localhost:${port}`,
     });
     return;
@@ -49,13 +49,13 @@ function applyNetworkMode(env, args) {
   if (args.includes('--zerotier')) env.DMS_NETWORK_MODE = 'zerotier';
   if (env.DMS_NETWORK_MODE === 'zerotier') {
     env.NODE_ENV = 'production';
-    env.ALLOWED_ORIGINS = env.WEBAUTHN_ORIGIN || '';
+    env.ALLOWED_ORIGINS = env.DMS_ORIGIN || '';
   }
 }
 
 function transportOptions(env, serverDir, interfaces) {
-  const origin = configuredOrigin(env.WEBAUTHN_ORIGIN);
-  const host = env.DMS_BIND_HOST || '0.0.0.0';
+  const origin = configuredOrigin(env.DMS_ORIGIN);
+  const host = env.DMS_BIND_HOST || '127.0.0.1';
   const certPath = env.DMS_TLS_CERT;
   const keyPath = env.DMS_TLS_KEY;
   if (env.DMS_NETWORK_MODE === 'zerotier') {
@@ -67,11 +67,11 @@ function transportOptions(env, serverDir, interfaces) {
   }
   if (!certPath && !keyPath) return { host, origin, createListener: null };
   if (!certPath || !keyPath || origin?.protocol !== 'https:') {
-    throw new Error('Direct HTTPS requires DMS_TLS_CERT, DMS_TLS_KEY, and an HTTPS WEBAUTHN_ORIGIN.');
+    throw new Error('Direct HTTPS requires DMS_TLS_CERT, DMS_TLS_KEY, and an HTTPS DMS_ORIGIN.');
   }
   const port = Number(env.PORT || 5000);
   if (port !== 0 && Number(origin.port || 443) !== port) {
-    throw new Error('Direct HTTPS requires PORT to match the WEBAUTHN_ORIGIN port.');
+    throw new Error('Direct HTTPS requires PORT to match the DMS_ORIGIN port.');
   }
   const cert = fs.readFileSync(path.resolve(serverDir, certPath));
   const key = fs.readFileSync(path.resolve(serverDir, keyPath));
@@ -81,7 +81,7 @@ function transportOptions(env, serverDir, interfaces) {
     Date.now() < Date.parse(leaf.validFrom) ||
     Date.now() >= Date.parse(leaf.validTo)
   ) {
-    throw new Error('The TLS certificate must be valid and cover the WEBAUTHN_ORIGIN hostname.');
+    throw new Error('The TLS certificate must be valid and cover the DMS_ORIGIN hostname.');
   }
   return {
     host,

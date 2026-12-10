@@ -16,11 +16,11 @@ test('ZeroTier accepts only its assigned managed address', () => {
 test('deployment overrides legacy origins and fails closed when HTTPS is missing', () => {
   const env = {
     DMS_BIND_HOST: '172.24.244.40',
-    WEBAUTHN_ORIGIN: 'https://dms.example.test:5000',
+    DMS_ORIGIN: 'https://dms.example.test:5000',
     ALLOWED_ORIGINS: 'http://localhost:5000',
   };
   applyNetworkMode(env, ['--zerotier']);
-  expect(env.ALLOWED_ORIGINS).toBe(env.WEBAUTHN_ORIGIN);
+  expect(env.ALLOWED_ORIGINS).toBe(env.DMS_ORIGIN);
   expect(env.NODE_ENV).toBe('production');
   expect(() => transportOptions(env, __dirname, interfaces)).toThrow(/requires direct HTTPS/);
 });
@@ -32,7 +32,7 @@ test('local development overrides deployment bind, port, certificate paths and b
     DMS_DEV_PORT: '5050',
     DMS_TLS_CERT: 'server.pem',
     DMS_TLS_KEY: 'private.pem',
-    WEBAUTHN_ORIGIN: 'https://dms.example.test:5000',
+    DMS_ORIGIN: 'https://dms.example.test:5000',
   };
   applyNetworkMode(env, ['--local-dev']);
   const options = transportOptions(env, __dirname);

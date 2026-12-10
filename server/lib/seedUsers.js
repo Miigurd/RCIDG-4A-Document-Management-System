@@ -16,19 +16,20 @@ const DEFAULT_USERS = [
   { username: 'PCPL Jose', password: 'password', role: 'SECTION', section: 'INTEL' },
 ];
 
-async function seedUsers() {
+async function seedUsers({ pending = false } = {}) {
   console.log('Seeding users...');
   
   for (const user of DEFAULT_USERS) {
     try {
       const existing = await db.getUserByUsername(user.username);
       if (!existing) {
-        const hashedPassword = await bcrypt.hash(user.password, 10);
+        const hashedPassword = pending ? '!' : await bcrypt.hash(user.password, 10);
         await db.createUser({
           username: user.username,
           password: hashedPassword,
           role: user.role,
           section: user.section,
+          pending: pending ? 1 : 0,
         });
         console.log(`Created user: ${user.username}`);
       } else {

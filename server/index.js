@@ -70,6 +70,17 @@ const loginLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const credentialAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => String(req.user?.username || req.body?.username || '').trim().toLowerCase().slice(0, 200),
+  skip: (req) => !req.user?.username && typeof req.body?.username !== 'string',
+  message: { error: 'Too many attempts for this account. Try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
   max: Number(process.env.API_RATE_LIMIT || 500), // env-overridable; generous default for single-office use
@@ -200,7 +211,7 @@ async function verifiedSession(token) {
     claims.role !== u.role ||
     claims.username !== u.username ||
     claims.section !== u.section ||
-    (u.role === 'MC' && !JSON.parse(u.keys_json).length)
+    !u.totp_secret
   )
     throw new Error('Session expired');
   return claims;
@@ -455,7 +466,10 @@ function validAccountSection(value) {
   const sections = parseSections(value);
   return Array.isArray(sections) && sections.length > 0 && sections.every(name => Object.hasOwn(DEFAULT_FROM, normalizeSection(name)));
 }
-security.install({ validAccountSection, app, auth: authMiddleware, mc: requireRole(['MC']), limiter: loginLimiter, sign: signToken, disconnect: disconnectUser });
+security.install({
+  validAccountSection, app, auth: authMiddleware, mc: requireRole(['MC']),
+  limiter: [loginLimiter, credentialAccountLimiter], sign: signToken, disconnect: disconnectUser,
+});
 
 app.get('/auth/verify', authMiddleware, (req, res) => {
   res.json({ user: req.user });
@@ -1200,7 +1214,7 @@ app.put(
       const enabled = isActive === undefined ? security.active(target) : Boolean(isActive);
       if (id === req.user.id && (!enabled || nextRole !== target.role))
         return { error: 'Cannot disable or change your own role' };
-      const pending = target.pending || (nextRole === 'MC' && target.role !== 'MC') ? 1 : 0;
+      const pending = target.pending;
       await q(
         'UPDATE users SET username=?,role=?,section=?,isActive=?,pending=?,updatedAt=?,session_version=session_version+1 WHERE id=?',
         [name, nextRole, nextSection, enabled, pending, new Date().toISOString(), id],
@@ -1289,6 +1303,7 @@ let server;
 let io;
 
 async function startServer() {
+  require('./lib/totp').encryptionKey();
   const { host, origin, createListener } = transportOptions(process.env, __dirname);
   const listener = createListener?.(app);
   const buildPath = process.env.DMS_BUILD_DIR || path.join(__dirname, '..', 'build');
@@ -1297,7 +1312,7 @@ async function startServer() {
   }
   await initDb();
   const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
-  if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers();
+  if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers({ pending: demoUsers });
   else await retireDefaultPasswords();
   const port = Number(process.env.PORT || 5000);
   const allowedOrigins = process.env.ALLOWED_ORIGINS

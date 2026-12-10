@@ -273,7 +273,8 @@ async function initDb() {
   const columns = {
     pending: 'INTEGER DEFAULT 0 NOT NULL',
     session_version: 'INTEGER DEFAULT 1 NOT NULL',
-    keys_json: "TEXT DEFAULT '[]' NOT NULL",
+    totp_secret: 'TEXT',
+    totp_step: 'INTEGER DEFAULT -1 NOT NULL',
     backup_hash: 'TEXT',
   };
   await securityTransaction(async (query) => {
@@ -295,6 +296,21 @@ async function initDb() {
     await query(
       'CREATE TABLE IF NOT EXISTS security_events (actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, occurred TEXT NOT NULL)',
     );
+    const legacy = isSqlite ? existing.some(column => column.name === 'keys_json') : (
+      await query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='users' AND column_name='keys_json'")
+    ).length > 0;
+    if (legacy) {
+      await query('UPDATE users SET backup_hash=NULL WHERE totp_secret IS NULL');
+      await query('ALTER TABLE users DROP COLUMN keys_json');
+    }
+    const pendingEnrollment = await query(
+      'UPDATE users SET pending=1, session_version=session_version+1 WHERE pending=0 AND totp_secret IS NULL RETURNING username',
+    );
+    for (const user of pendingEnrollment) {
+      await query('INSERT INTO security_events(actor,subject,action,occurred) VALUES(?,?,?,?)', [
+        'system', user.username, 'authenticator enrollment required', new Date().toISOString(),
+      ]);
+    }
   });
 }
 
@@ -1151,18 +1167,18 @@ async function findDuplicates({ subjectText, fromValue, dateReceived, section, e
   return result.rows;
 }
 
-async function createUser({ username, password, role, section }) {
+async function createUser({ username, password, role, section, pending = 0 }) {
   const now = new Date().toISOString();
   if (isSqlite) {
     const insert = await runSqlite(
-      'INSERT INTO users (username, password, role, section, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, 1, ?, ?);',
-      [username, password, role, section, now, now]
+      'INSERT INTO users (username, password, role, section, pending, isActive, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, 1, ?, ?);',
+      [username, password, role, section, pending, now, now]
     );
     return await getUserById(insert.lastID);
   }
   const insert = await pgPool.query(
-    'INSERT INTO users (username, password, role, section, isActive, createdAt, updatedAt) VALUES ($1, $2, $3, $4, TRUE, $5, $6) RETURNING *;',
-    [username, password, role, section, now, now]
+    'INSERT INTO users (username, password, role, section, pending, isActive, createdAt, updatedAt) VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7) RETURNING *;',
+    [username, password, role, section, pending, now, now]
   );
   return insert.rows[0];
 }

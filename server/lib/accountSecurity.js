@@ -1,8 +1,7 @@
 const crypto = require('node:crypto');
 const bcrypt = require('bcryptjs');
-const webauthn = require('@simplewebauthn/server');
+const totp = require('./totp');
 const { db, isSqlite } = require('./db');
-const { configuredOrigin } = require('./transport');
 
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const secret = () => crypto.randomBytes(24).toString('base64url');
@@ -50,78 +49,11 @@ function password(value) {
     fail('Use at least 15 characters and at most 72 UTF-8 bytes.');
   return bcrypt.hash(value, 12);
 }
-const origin = configuredOrigin(process.env.WEBAUTHN_ORIGIN);
-const rpID = origin?.hostname || 'localhost';
-const expectedOrigins = origin
-  ? origin.origin
-  : ['http://localhost:3000', 'http://localhost:5000'];
-const challenges = new Map();
-function challengeId(data) {
-  const id = secret();
-  const now = Date.now();
-  for (const [key, entry] of challenges) if (entry.until <= now) challenges.delete(key);
-  if (challenges.size >= 2048) fail('Please retry in a few minutes.', 429);
-  challenges.set(id, { ...data, until: now + 180000 });
-  return id;
-}
-async function factor(user, purpose, body, enroll = false) {
-  const keys = JSON.parse(user.keys_json);
-  if (enroll && keys.length >= 8) fail('Remove an unused key before registering another.');
-  if (!enroll && !keys.length) fail('Contact agency IT to enroll a security key.', 403);
-  const binding = [user.id, user.session_version, purpose, enroll].join('/');
-  if (!body.proof) {
-    const descriptors = keys.map((key) => ({ id: key.id }));
-    const options = enroll
-      ? await webauthn.generateRegistrationOptions({
-          rpName: 'DMS',
-          rpID,
-          userID: Buffer.from(String(user.id)),
-          userName: user.username,
-          excludeCredentials: descriptors,
-          authenticatorSelection: { userVerification: 'required' },
-        })
-      : await webauthn.generateAuthenticationOptions({
-          rpID,
-          allowCredentials: descriptors,
-          userVerification: 'required',
-        });
-    return { options, enroll, challengeId: challengeId({ binding, challenge: options.challenge }) };
-  }
-  const entry = challenges.get(body.challengeId);
-  challenges.delete(body.challengeId);
-  if (!entry || entry.binding !== binding || entry.until <= Date.now())
-    fail('Security key request expired.');
-  const config = {
-    response: body.proof,
-    expectedChallenge: entry.challenge,
-    expectedOrigin: expectedOrigins,
-    expectedRPID: rpID,
-    requireUserVerification: true,
-  };
-  try {
-    if (enroll) {
-      const result = await webauthn.verifyRegistrationResponse(config);
-      if (!result.verified) fail('Security key rejected.');
-      const key = result.registrationInfo.credential;
-      keys.push({
-        id: key.id,
-        publicKey: Buffer.from(key.publicKey).toString('base64url'),
-        counter: key.counter,
-      });
-    } else {
-      const key = keys.find((k) => k.id === body.proof.id);
-      if (!key) fail('Unknown security key.');
-      const result = await webauthn.verifyAuthenticationResponse({
-        ...config,
-        credential: { ...key, publicKey: Buffer.from(key.publicKey, 'base64url') },
-      });
-      if (!result.verified) fail('Security key rejected.');
-      key.counter = result.authenticationInfo.newCounter;
-    }
-  } catch {
-    fail('Security key verification failed.', 403);
-  }
-  return { keys };
+async function verifyAuthenticator(q, user, code) {
+  const secret = totp.open(user.totp_secret, 'user:' + user.id);
+  const step = secret && totp.match(Buffer.from(secret, 'base64'), code, user.totp_step);
+  if (step == null) fail('Invalid or already used authenticator code.', 403);
+  await q('UPDATE users SET totp_step=? WHERE id=?', [step, user.id]);
 }
 
 function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect }) {
@@ -190,7 +122,12 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
       const u = await lockedUser(q, 'id', Number(req.params.id));
       if (!active(u)) fail('Account unavailable.');
       if (!u.pending && u.role === 'MC') fail('Use the agency IT recovery process.', 403);
-      return issue(q, u, u.pending ? 'activate' : 'reset', actor.username);
+      const purpose = u.pending
+        ? 'activate'
+        : req.body.replaceAuthenticator === true
+          ? 'recover-account'
+          : 'reset';
+      return issue(q, u, purpose, actor.username);
     }),
   );
   app.post(
@@ -206,11 +143,8 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
         !(await bcrypt.compare(req.body.password, u.password))
       )
         fail('Invalid credentials', 401);
-      if (u.role === 'MC' || JSON.parse(u.keys_json).length) {
-        const f = await factor(u, 'login', req.body);
-        if (f.options) return f;
-        await q('UPDATE users SET keys_json=? WHERE id=?', [JSON.stringify(f.keys), u.id]);
-      }
+      if (!u.totp_secret) fail('Invalid credentials', 401);
+      await verifyAuthenticator(q, u, req.body.totpCode);
       return { token: sign(u), user: summary(u) };
     }),
   );
@@ -225,16 +159,11 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
         !(await bcrypt.compare(req.body.currentPassword, u.password))
       )
         fail('Current password is incorrect.', 403);
-      let keys = JSON.parse(u.keys_json);
-      if (u.role === 'MC' || keys.length) {
-        const f = await factor(u, 'change-password', req.body);
-        if (f.options) return f;
-        keys = f.keys;
-      }
-      await q(
-        'UPDATE users SET password=?,keys_json=?,session_version=session_version+1 WHERE id=?',
-        [await password(req.body.password), JSON.stringify(keys), u.id],
-      );
+      await verifyAuthenticator(q, u, req.body.totpCode);
+      await q('UPDATE users SET password=?,session_version=session_version+1 WHERE id=?', [
+        await password(req.body.password),
+        u.id,
+      ]);
       await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
       await audit(q, u.username, u.username, 'password changed');
       return { ok: true, disconnect: u.id };
@@ -273,92 +202,64 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
       return { ok: true };
     }),
   );
-  app.get(
-    '/auth/keys',
-    auth,
-    route(async (q, req) => {
-      const u = await current(q, req);
-      return { keys: JSON.parse(u.keys_json).map((k) => k.id) };
-    }),
-  );
-  app.post(
-    '/auth/manage-key',
-    auth,
-    limiter,
-    route(async (q, req) => {
-      const u = await current(q, req);
-      if (
-        typeof req.body.currentPassword !== 'string' ||
-        !(await bcrypt.compare(req.body.currentPassword, u.password))
-      )
-        fail('Current password is incorrect.', 403);
-      const remove = req.body.remove;
-      const purpose = remove ? 'remove-key/' + remove : 'add-key';
-      let keys;
-      if (!req.body.enrollment) {
-        const verified = await factor(u, purpose, req.body);
-        if (verified.options) return verified;
-        keys = verified.keys;
-        if (remove) {
-          if (keys.length < 2 || !keys.some((k) => k.id === remove))
-            fail('Keep at least one registered key.');
-          keys = keys.filter((k) => k.id !== remove);
-        } else {
-          const start = await factor(
-            { ...u, keys_json: JSON.stringify(keys) },
-            'backup-enrollment',
-            {},
-            true,
-          );
-          await q('UPDATE users SET keys_json=? WHERE id=?', [JSON.stringify(keys), u.id]);
-          return { ...start, enrollment: true };
-        }
-      } else {
-        const result = await factor(u, 'backup-enrollment', req.body, true);
-        if (!result.keys) fail('Enrollment confirmation required.');
-        keys = result.keys;
-      }
-      await q('UPDATE users SET keys_json=?,session_version=session_version+1 WHERE id=?', [
-        JSON.stringify(keys),
-        u.id,
-      ]);
-      await audit(q, u.username, u.username, remove ? 'key removed' : 'backup key added');
-      return { ok: true, disconnect: u.id };
-    }),
-  );
-  for (const purpose of ['activate', 'reset', 'recover-mc']) {
+  for (const purpose of ['activate', 'reset', 'recover-account', 'replace-authenticator']) {
     app.post(
       '/auth/' + purpose,
       limiter,
       route(async (q, req) => {
-        const u = await lockedUser(q, 'username', String(req.body.username || '').trim());
-        const code = typeof req.body.code === 'string' ? digest(req.body.code.trim()) : '';
+        const { username, code, totpCode, enrollment, currentPassword } = req.body;
+        const u = await lockedUser(q, 'username', String(username || '').trim());
+        const codeHash = typeof code === 'string' ? digest(code.trim()) : '';
         if (!active(u) || Boolean(u.pending) !== (purpose === 'activate'))
           fail('Invalid or expired code.');
         const [ticket] = await q(
           'SELECT * FROM account_codes WHERE user_id=? AND digest=? AND purpose=? AND expires>?',
-          [u.id, code, purpose, new Date().toISOString()],
+          [u.id, codeHash, purpose, new Date().toISOString()],
         );
-        const backup = purpose === 'reset' && u.role === 'MC' && code === u.backup_hash;
-        if (!ticket && !backup) fail('Invalid or expired code.');
-        let keys = JSON.parse(u.keys_json);
-        const enroll = purpose === 'recover-mc' || (u.role === 'MC' && purpose === 'activate');
-        if (enroll || keys.length || u.role === 'MC') {
-          const f = await factor(
-            enroll ? { ...u, keys_json: '[]' } : u,
-            purpose + code,
-            req.body,
-            enroll,
-          );
-          if (f.options) return f;
-          keys = f.keys;
+        const backup = Boolean(codeHash && codeHash === u.backup_hash);
+        const replacing = purpose === 'replace-authenticator';
+        if (replacing) {
+          if (
+            !backup ||
+            typeof currentPassword !== 'string' ||
+            !(await bcrypt.compare(currentPassword, u.password))
+          ) {
+            fail('Invalid password or recovery code.', 403);
+          }
+        } else if (!ticket && !(purpose === 'reset' && backup)) {
+          fail('Invalid or expired code.');
         }
-        const backupCode = enroll || backup ? secret() : null;
+
+        const enrolling = purpose !== 'reset';
+        let sealedSecret = u.totp_secret;
+        let step;
+        if (enrolling) {
+          const context = [
+            'enroll',
+            u.id,
+            u.session_version,
+            purpose,
+            codeHash,
+            ticket?.expires || 'backup',
+          ].join(':');
+          if (!enrollment) return totp.enrollment(u.username, context);
+          const setup = totp.open(enrollment, context);
+          if (!setup || Date.now() >= setup.expires)
+            fail('Authenticator setup expired. Start again.');
+          step = totp.match(Buffer.from(setup.secret, 'base64'), totpCode);
+          if (step === null) fail('Invalid authenticator code.', 403);
+          sealedSecret = totp.seal(setup.secret, 'user:' + u.id);
+        } else {
+          await verifyAuthenticator(q, u, totpCode);
+        }
+
+        const backupCode = enrolling || backup ? secret() : null;
         await q(
-          'UPDATE users SET password=?, pending=0, keys_json=?, backup_hash=?,session_version=session_version+1 WHERE id=?',
+          'UPDATE users SET password=?, pending=0, totp_secret=?, totp_step=COALESCE(?,totp_step), backup_hash=?,session_version=session_version+1 WHERE id=?',
           [
-            await password(req.body.password),
-            JSON.stringify(keys),
+            replacing ? u.password : await password(req.body.password),
+            sealedSecret,
+            step ?? null,
             backupCode ? digest(backupCode) : u.backup_hash,
             u.id,
           ],
@@ -371,14 +272,19 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
             [u.id],
           );
           if (ownerActivation) {
-            await audit(q, ownerActivation.operator, u.username, 'one-time owner activation completed');
+            await audit(
+              q,
+              ownerActivation.operator,
+              u.username,
+              'one-time owner activation completed',
+            );
           }
-        }
-        if (purpose !== 'activate')
+        } else {
           await q('INSERT INTO recovery_notices(user_id,created,completed_by) VALUES(?,?,NULL)', [
             u.id,
             new Date().toISOString(),
           ]);
+        }
         return { ok: true, backupCode, disconnect: u.id };
       }),
     );

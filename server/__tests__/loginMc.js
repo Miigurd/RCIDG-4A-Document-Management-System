@@ -1,51 +1,25 @@
 const crypto = require('node:crypto');
 const request = require('supertest');
-const { isoCBOR } = require('@simplewebauthn/server/helpers');
 const { db } = require('../lib/db');
+const totp = require('../lib/totp');
 
-module.exports = async function loginMc(app) {
-  const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
-  const jwk = publicKey.export({ format: 'jwk' });
-  const cose = new Map([
-    [1, 2],
-    [3, -7],
-    [-1, 1],
-    [-2, Buffer.from(jwk.x, 'base64url')],
-    [-3, Buffer.from(jwk.y, 'base64url')],
-  ]);
-  const id = crypto.randomBytes(32).toString('base64url');
-  const keys = [{ id, publicKey: Buffer.from(isoCBOR.encode(cose)).toString('base64url'), counter: 0 }];
+async function login(app, username, password) {
+  const secret = crypto.randomBytes(20);
+  const admin = await db.getUserByUsername(username);
   await db.securityTransaction((q) =>
-    q('UPDATE users SET keys_json=? WHERE username=?', [JSON.stringify(keys), 'admin']),
+    q('UPDATE users SET pending=0, totp_secret=?, totp_step=-1 WHERE id=?', [
+      totp.seal(secret.toString('base64'), 'user:' + admin.id),
+      admin.id,
+    ]),
   );
-  const body = { username: 'admin', password: 'admin123' };
-  const first = await request(app).post('/auth/login').send(body);
-  if (!first.body.options) return first;
-  const client = Buffer.from(
-    JSON.stringify({
-      type: 'webauthn.get',
-      origin: 'http://localhost:3000',
-      challenge: first.body.options.challenge,
-    }),
-  );
-  const hash = (data) => crypto.createHash('sha256').update(data).digest();
-  const auth = Buffer.concat([hash('localhost'), Buffer.from([5, 0, 0, 0, 1])]);
-  const signature = crypto.sign('sha256', Buffer.concat([auth, hash(client)]), privateKey);
   return request(app)
     .post('/auth/login')
     .send({
-      ...body,
-      challengeId: first.body.challengeId,
-      proof: {
-        type: 'public-key',
-        id,
-        rawId: id,
-        clientExtensionResults: {},
-        response: {
-          clientDataJSON: client.toString('base64url'),
-          authenticatorData: auth.toString('base64url'),
-          signature: signature.toString('base64url'),
-        },
-      },
+      username,
+      password,
+      totpCode: totp.codeAt(secret, totp.counter()),
     });
-};
+}
+
+module.exports = (app) => login(app, 'admin', 'admin123');
+module.exports.login = login;

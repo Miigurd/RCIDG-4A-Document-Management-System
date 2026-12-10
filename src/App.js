@@ -60,7 +60,7 @@ function App() {
   const {
     authToken,
     username, setUsername,
-    loginPassword, setLoginPassword,
+    loginPassword, setLoginPassword, totpCode, setTotpCode,
     apiError,
     isLoading,
     currentUser,
@@ -190,6 +190,8 @@ function App() {
           setUsername={setUsername}
           loginPassword={loginPassword}
           setLoginPassword={setLoginPassword}
+          totpCode={totpCode}
+          setTotpCode={setTotpCode}
           handleLogin={handleLogin}
           isLoading={isLoading}
           apiError={apiError}
@@ -207,7 +209,7 @@ function App() {
 
           <main className="content">
             <details className="account-settings"><summary>My account</summary>
-              <AccountCredentials isMc={isMc} token={authToken} onChanged={handleLogout} />
+              <AccountCredentials token={authToken} onChanged={handleLogout} />
             </details>
             <Toolbar
               activeSection={activeSection}
