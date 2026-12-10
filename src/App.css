@@ -2382,6 +2382,10 @@ textarea:focus {
   color: var(--text);
 }
 
+.user-management__credential {
+  align-content: end;
+}
+
 .user-management__hint {
   font-weight: 400;
   color: var(--muted);
@@ -2391,7 +2395,9 @@ textarea:focus {
 .user-management__checkbox-label {
   display: flex !important;
   flex-direction: row !important;
+  align-self: end;
   align-items: center;
+  min-height: 38px;
   gap: 8px;
   font-size: 13px;
   color: var(--text);
@@ -2406,7 +2412,26 @@ textarea:focus {
 
 /* ── User Management modal grid extends existing .modal__grid ──────────────── */
 .user-management__modal-card .modal__grid {
+  row-gap: 10px;
   margin-bottom: 8px;
+}
+
+.user-management__edit-actions {
+  padding-top: 8px;
+}
+
+.user-management__sections {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.user-management__sections legend {
+  padding: 0;
+  color: var(--text-light);
+  font-size: 12px;
+  font-weight: 600;
 }
 
 .user-management__section-checks {
@@ -2416,8 +2441,8 @@ textarea:focus {
   margin-top: 4px;
 }
 
-.user-management__section-check-label {
-  display: flex;
+.modal__grid .user-management__section-check-label {
+  grid-template-columns: 15px minmax(0, 1fr);
   align-items: center;
   gap: 8px;
   font-weight: 400;
@@ -2428,6 +2453,7 @@ textarea:focus {
 .user-management__section-check-label input[type='checkbox'] {
   width: 15px;
   height: 15px;
+  margin: 0;
   cursor: pointer;
 }
 
