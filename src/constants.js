@@ -48,6 +48,14 @@ export const RECEIVED_BY = {
   PSMU: [],
 };
 
+export const REFERRAL_OPTIONS = [
+  'PCIDT - CAV',
+  'PCIDT - LAG',
+  'PCIDT - BATS',
+  'PCIDT - RZL',
+  'PCIDT - QZN',
+];
+
 export const TABLE_COLUMNS = [
   'MC Ctrl No.',
   'Section Ctrl No.',
@@ -57,6 +65,8 @@ export const TABLE_COLUMNS = [
   'From',
   'Target Date',
   'Received By',
+  'Referred to',
+  'Date Referred',
   'Action Taken',
   'Remarks',
   'Concerned Units',
@@ -97,6 +107,9 @@ export const INITIAL_RECORD = {
   targetDate: '',
   receivedBy: '',
   receivedByCustom: '',
+  referredTo: '',
+  dateReferredMode: 'DATE',
+  dateReferred: '',
   actionTaken: 'DRAFTED',
   actionTakenCustom: '',
   remarksEmail: false,

@@ -822,8 +822,8 @@ textarea:focus {
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.04);
 
   /* Column sizing is controlled by JS during drag via CSS variables to avoid re-render lag */
-  --table-cols: 140px 145px 80px 105px 200px 80px 105px 125px 110px 150px 130px 105px 100px;
-  --table-min-width: 1575px;
+  --table-cols: 140px 145px 80px 105px 200px 80px 105px 125px 125px 110px 110px 150px 130px 105px 100px;
+  --table-min-width: 1810px;
 }
 
 .table__row {
@@ -1295,8 +1295,8 @@ textarea:focus {
 
 .table__row--expanded {
   /* Keep readable widths per column and allow horizontal scroll in expanded view */
-  min-width: 1920px;
-  grid-template-columns: 200px 200px 110px 120px 280px 100px 120px 160px 140px 200px 180px 120px 110px;
+  min-width: 2155px;
+  grid-template-columns: 200px 200px 110px 120px 280px 100px 120px 160px 125px 110px 140px 200px 180px 120px 110px;
 }
 
 /* Prevent ctrl-number cells from wrapping at hyphens */

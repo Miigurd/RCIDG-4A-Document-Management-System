@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { SECTIONS, SECTION_LABELS, RECEIVED_BY, DEFAULT_FROM, INITIAL_RECORD, getFromOptions } from '../constants';
+import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, DEFAULT_FROM, INITIAL_RECORD, getFromOptions } from '../constants';
 
 export default function RecordForm({
   isOpen,
@@ -224,6 +224,37 @@ export default function RecordForm({
         <div className="form-section">
           <div className="form-section__title">Disposition</div>
 
+          <label>
+            Referred to
+            <select
+              value={recordForm.referredTo || ''}
+              onChange={(e) => handleFieldChange('referredTo', e.target.value)}
+            >
+              <option value="">Select a unit</option>
+              {REFERRAL_OPTIONS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+            </select>
+          </label>
+          <label>
+            Date Referred Mode
+            <select
+              value={recordForm.dateReferredMode}
+              onChange={(e) =>
+                setRecordForm((prev) => ({ ...prev, dateReferredMode: e.target.value, dateReferred: '' }))
+              }
+            >
+              <option value="DATE">Date Picker</option>
+              <option value="TEXT">User Input</option>
+            </select>
+          </label>
+          <label>
+            Date Referred
+            <input
+              type={recordForm.dateReferredMode === 'TEXT' ? 'text' : 'date'}
+              placeholder={recordForm.dateReferredMode === 'TEXT' ? 'Enter date referred' : undefined}
+              value={recordForm.dateReferred || ''}
+              onChange={(e) => handleFieldChange('dateReferred', e.target.value)}
+            />
+          </label>
           <label>
             Action Taken
             <select

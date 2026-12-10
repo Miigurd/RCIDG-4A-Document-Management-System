@@ -374,6 +374,7 @@ const FIELD_MAX_LENGTHS = {
   subjectText: 500,
   fromValue: 100,
   receivedBy: 100,
+  referredTo: 100,
   concernedUnits: 200,
   actionTaken: 50,
 };
@@ -679,7 +680,7 @@ app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
     // Track field changes for audit log
     const fieldsToTrack = [
       'section', 'dateReceived', 'subjectText', 'fromValue', 'targetDate', 
-      'receivedBy', 'actionTaken', 'remarks', 'concernedUnits', 'dateSent', 'status'
+      'receivedBy', 'referredTo', 'dateReferred', 'actionTaken', 'remarks', 'concernedUnits', 'dateSent', 'status'
     ];
     
     const changes = [];
@@ -898,6 +899,8 @@ app.post('/export', authMiddleware, async (req, res) => {
     { header: 'From', key: 'fromValue', width: 12 },
     { header: 'Target Date', key: 'targetDate', width: 16 },
     { header: 'Received By', key: 'receivedBy', width: 18 },
+    { header: 'Referred to', key: 'referredTo', width: 18 },
+    { header: 'Date Referred', key: 'dateReferred', width: 16 },
     { header: 'Action Taken', key: 'actionTaken', width: 14 },
     { header: 'Remarks', key: 'remarks', width: 20 },
     { header: 'Concerned Units', key: 'concernedUnits', width: 20 },
@@ -976,6 +979,9 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
   const raw = csvContent.replace(/^\uFEFF/, '');
   const lines = raw.split(/\r?\n/).filter(l => l.trim());
   const sectionUpper = section.toUpperCase();
+  const headers = parseCSVLine(lines[0] || '').map((header) => header.toLowerCase());
+  const hasReferralColumns = headers[8] === 'referred to' && headers[9] === 'date referred';
+  const referralColumnCount = hasReferralColumns ? 2 : 0;
 
   // Collect rows matching the requested section
   const rows = lines
@@ -997,10 +1003,12 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
     const fromValue      = cols[5]  || '';
     const targetDate     = normalizeDate(cols[6]  || '');
     const receivedBy     = cols[7]  || '';
-    const actionTaken    = cols[8]  || '';
-    const remarks        = cols[9]  || '';
-    const concernedUnits = cols[10] || '';
-    const dateSent       = normalizeDate(cols[11] || '');
+    const referredTo     = hasReferralColumns ? (cols[8] || '') : '';
+    const dateReferred   = hasReferralColumns ? (cols[9] || '') : '';
+    const actionTaken    = cols[8 + referralColumnCount] || '';
+    const remarks        = cols[9 + referralColumnCount] || '';
+    const concernedUnits = cols[10 + referralColumnCount] || '';
+    const dateSent       = normalizeDate(cols[11 + referralColumnCount] || '');
 
     if (!mcCtrlNo) { skipped.push(`(blank mcCtrlNo) ${subjectText.slice(0, 60)}`); continue; }
     if (existingSet.has(mcCtrlNo)) { skipped.push(`${mcCtrlNo} (already exists)`); continue; }
@@ -1011,7 +1019,7 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
         dateReceived, subjectText, subjectFileUrl: null,
         fromValue, fromType: 'USER',
         targetDate, targetDateMode: 'DATE',
-        receivedBy, actionTaken,
+        receivedBy, referredTo, dateReferred, actionTaken,
         remarks, concernedUnits, dateSent,
         createdBy: req.user.username, updatedBy: req.user.username,
       });
@@ -1055,7 +1063,7 @@ app.post('/export/csv', authMiddleware, asyncHandler(async (req, res) => {
 
   const headers = [
     'MC Ctrl No.', 'Section Ctrl No.', 'Section', 'Date Received', 'Subject',
-    'From', 'Target Date', 'Received By', 'Action Taken', 'Remarks',
+    'From', 'Target Date', 'Received By', 'Referred to', 'Date Referred', 'Action Taken', 'Remarks',
     'Concerned Units', 'Date Sent'
   ];
 
@@ -1072,6 +1080,8 @@ app.post('/export/csv', authMiddleware, asyncHandler(async (req, res) => {
       row.fromValue || '',
       row.targetDate || '',
       row.receivedBy || '',
+      `"${(row.referredTo || '').replace(/"/g, '""')}"`,
+      `"${String(row.dateReferred ?? '').replace(/"/g, '""')}"`,
       row.actionTaken || '',
       `"${(coerceRemarksText(row.remarks) || '').replace(/"/g, '""')}"`,
       row.concernedUnits || '',

@@ -238,7 +238,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       }
       // ── End duplicate detection ──────────────────────────────────────────
 
-      const { subjectFile, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, ...payload } = recordForm;
+      const { subjectFile, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, dateReferredMode: _drmNew, ...payload } = recordForm;
       const resolvedFrom = recordForm.fromValue === 'User Input' ? recordForm.fromCustom : recordForm.fromValue;
       const resolvedConcernedUnits = recordForm.concernedUnits === 'User Input' ? recordForm.concernedUnitsCustom : recordForm.concernedUnits;
       const resolvedReceivedBy = recordForm.receivedBy === 'User Input' ? recordForm.receivedByCustom.trim() : recordForm.receivedBy;
@@ -289,6 +289,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
     const actionInOpts = knownActions.includes(row.actionTaken);
     const isDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.targetDate || '');
     const isSentDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.dateSent || '');
+    const isReferredDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.dateReferred || '');
 
     const baseline = {
       ...row,
@@ -298,6 +299,9 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       fromCustom: fromInOpts ? '' : (row.fromValue || ''),
       receivedBy: receivedInOpts ? row.receivedBy : 'User Input',
       receivedByCustom: receivedInOpts ? '' : (row.receivedBy || ''),
+      referredTo: row.referredTo || '',
+      dateReferredMode: row.dateReferred && !isReferredDatePattern ? 'TEXT' : 'DATE',
+      dateReferred: row.dateReferred || '',
       concernedUnits: concernedInOpts ? row.concernedUnits : 'User Input',
       concernedUnitsCustom: concernedInOpts ? '' : (row.concernedUnits || ''),
       actionTaken: actionInOpts ? row.actionTaken : 'User Input',
@@ -336,7 +340,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
     setEditFormErrorMessage('');
     const apiFetch = makeApiFetch(authToken);
     try {
-      const { subjectFile, fromCustom: _fcEdit, actionTakenCustom: _atcEdit, receivedByCustom: _rbcEdit, concernedUnitsCustom: _cucEdit, targetDateMode: _tdmEdit, dateSentMode: _dsmEdit, ...payload } = editForm;
+      const { subjectFile, fromCustom: _fcEdit, actionTakenCustom: _atcEdit, receivedByCustom: _rbcEdit, concernedUnitsCustom: _cucEdit, targetDateMode: _tdmEdit, dateSentMode: _dsmEdit, dateReferredMode: _drmEdit, ...payload } = editForm;
       const resolvedEditFrom = editForm.fromValue === 'User Input' ? editForm.fromCustom : editForm.fromValue;
       const resolvedEditActionTaken = editForm.actionTaken === 'User Input' ? (editForm.actionTakenCustom || '') : editForm.actionTaken;
       const resolvedEditReceivedBy = editForm.receivedBy === 'User Input' ? (editForm.receivedByCustom || '') : editForm.receivedBy;
@@ -582,6 +586,8 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
         pdfSafe(row.fromValue),
         pdfSafe(toDisplayDate(row.targetDate) || row.targetDate),
         pdfSafe(row.receivedBy),
+        pdfSafe(row.referredTo),
+        pdfSafe(toDisplayDate(row.dateReferred)),
         pdfSafe(row.actionTaken),
         pdfSafe(row.remarksText),
         pdfSafe(row.concernedUnits),
@@ -609,18 +615,20 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       },
       alternateRowStyles: { fillColor: NAVY_LITE },
       columnStyles: {
-        0:  { cellWidth: 26, halign: 'center' },  // MC Ctrl No
-        1:  { cellWidth: 26, halign: 'center' },  // Section Ctrl No
-        2:  { cellWidth: 15, halign: 'center' },  // Section (was 11 — too narrow)
-        3:  { cellWidth: 18, halign: 'center' },  // Date Received
-        4:  { cellWidth: 55 },                    // Subject
-        5:  { cellWidth: 17, halign: 'center' },  // From
-        6:  { cellWidth: 18, halign: 'center' },  // Target Date
-        7:  { cellWidth: 18, halign: 'center' },  // Received By
-        8:  { cellWidth: 18, halign: 'center' },  // Action Taken
-        9:  { cellWidth: 20 },                    // Remarks
-        10: { cellWidth: 20, halign: 'center' },  // Concerned Units
-        11: { cellWidth: 18, halign: 'center' },  // Date Sent
+        0: { cellWidth: 23, halign: 'center' }, // MC Ctrl No
+        1: { cellWidth: 23, halign: 'center' }, // Section Ctrl No
+        2: { cellWidth: 14, halign: 'center' }, // Section
+        3: { cellWidth: 18, halign: 'center' }, // Date Received
+        4: { cellWidth: 39 }, // Subject
+        5: { cellWidth: 15, halign: 'center' }, // From
+        6: { cellWidth: 17, halign: 'center' }, // Target Date
+        7: { cellWidth: 17, halign: 'center' }, // Received By
+        8: { cellWidth: 19, halign: 'center' }, // Referred to
+        9: { cellWidth: 18, halign: 'center' }, // Date Referred
+        10: { cellWidth: 17, halign: 'center' }, // Action Taken
+        11: { cellWidth: 18 }, // Remarks
+        12: { cellWidth: 17, halign: 'center' }, // Concerned Units
+        13: { cellWidth: 18, halign: 'center' }, // Date Sent
       },
       didDrawPage: (data) => {
         drawHeader();

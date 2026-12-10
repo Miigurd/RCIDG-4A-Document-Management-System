@@ -37,6 +37,8 @@ async function initDb() {
         targetDate TEXT,
         targetDateMode TEXT,
         receivedBy TEXT,
+        "referredTo" TEXT,
+        "dateReferred" TEXT,
         actionTaken TEXT,
         remarks TEXT,
         concernedUnits TEXT,
@@ -60,6 +62,12 @@ async function initDb() {
       await runSqlite(`ALTER TABLE records ADD COLUMN status TEXT DEFAULT 'Pending';`);
     } catch (err) {
       // Column already exists, ignore error
+    }
+    const recordColumns = await allSqlite('PRAGMA table_info(records);');
+    for (const column of ['referredTo', 'dateReferred']) {
+      if (!recordColumns.some(({ name }) => name === column)) {
+        await runSqlite(`ALTER TABLE records ADD COLUMN "${column}" TEXT;`);
+      }
     }
     await runSqlite(`
       CREATE TABLE IF NOT EXISTS counters (
@@ -146,6 +154,8 @@ async function initDb() {
         targetDate TEXT,
         targetDateMode TEXT,
         receivedBy TEXT,
+        "referredTo" TEXT,
+        "dateReferred" TEXT,
         actionTaken TEXT,
         remarks TEXT,
         concernedUnits TEXT,
@@ -170,6 +180,11 @@ async function initDb() {
     } catch (err) {
       // Column already exists, ignore error
     }
+    await pgPool.query(`
+      ALTER TABLE records
+        ADD COLUMN IF NOT EXISTS "referredTo" TEXT,
+        ADD COLUMN IF NOT EXISTS "dateReferred" TEXT;
+    `);
     await pgPool.query(`
       CREATE TABLE IF NOT EXISTS counters (
         id SERIAL PRIMARY KEY,
@@ -521,6 +536,8 @@ async function createRecord(payload) {
     targetDate: payload.targetDate,
     targetDateMode: payload.targetDateMode,
     receivedBy: payload.receivedBy,
+    referredTo: payload.referredTo ?? '',
+    dateReferred: payload.dateReferred ?? '',
     actionTaken: payload.actionTaken,
     remarks: payload.remarks,
     concernedUnits: payload.concernedUnits,
@@ -537,8 +554,8 @@ async function createRecord(payload) {
       `INSERT INTO records (
         mcCtrlNo, sectionCtrlNo, section, dateReceived, subjectText, subjectFileUrl,
         fromValue, fromType, targetDate, targetDateMode, receivedBy, actionTaken,
-        remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred"
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         record.mcCtrlNo,
         record.sectionCtrlNo,
@@ -560,6 +577,8 @@ async function createRecord(payload) {
         record.updatedBy,
         record.createdAt,
         record.updatedAt,
+        record.referredTo,
+        record.dateReferred,
       ]
     );
     return { id: result.lastID, ...record };
@@ -569,8 +588,8 @@ async function createRecord(payload) {
     `INSERT INTO records (
       mcCtrlNo, sectionCtrlNo, section, dateReceived, subjectText, subjectFileUrl,
       fromValue, fromType, targetDate, targetDateMode, receivedBy, actionTaken,
-      remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20)
+      remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred"
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
     RETURNING *;`,
     [
       record.mcCtrlNo,
@@ -593,6 +612,8 @@ async function createRecord(payload) {
       record.updatedBy,
       record.createdAt,
       record.updatedAt,
+      record.referredTo,
+      record.dateReferred,
     ]
   );
   return insert.rows[0];
@@ -663,6 +684,8 @@ async function updateRecord(id, payload) {
     targetDate: payload.targetDate ?? current.targetDate,
     targetDateMode: payload.targetDateMode ?? current.targetDateMode,
     receivedBy: payload.receivedBy ?? current.receivedBy,
+    referredTo: payload.referredTo ?? current.referredTo,
+    dateReferred: payload.dateReferred ?? current.dateReferred,
     actionTaken: payload.actionTaken ?? current.actionTaken,
     remarks: payload.remarks ?? current.remarks,
     concernedUnits: payload.concernedUnits ?? current.concernedUnits,
@@ -694,7 +717,9 @@ async function updateRecord(id, payload) {
         status = ?,
         updatedBy = ?,
         updatedAt = ?,
-        version = ?
+        version = ?,
+        "referredTo" = ?,
+        "dateReferred" = ?
       WHERE id = ? AND version = ?;`,
       [
         fields.mcCtrlNo,
@@ -716,6 +741,8 @@ async function updateRecord(id, payload) {
         fields.updatedBy,
         fields.updatedAt,
         newVersion,
+        fields.referredTo,
+        fields.dateReferred,
         id,
         currentVersion,
       ]
@@ -752,8 +779,10 @@ async function updateRecord(id, payload) {
       status = $16,
       updatedBy = $17,
       updatedAt = $18,
-      version = $19
-    WHERE id = $20 AND version = $21 RETURNING *;`,
+      version = $19,
+      "referredTo" = $20,
+      "dateReferred" = $21
+    WHERE id = $22 AND version = $23 RETURNING *;`,
     [
       fields.mcCtrlNo,
       fields.sectionCtrlNo,
@@ -774,6 +803,8 @@ async function updateRecord(id, payload) {
       fields.updatedBy,
       fields.updatedAt,
       newVersion,
+      fields.referredTo,
+      fields.dateReferred,
       id,
       currentVersion,
     ]
