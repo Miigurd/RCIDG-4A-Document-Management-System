@@ -1319,6 +1319,15 @@ async function startServer() {
     ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
     : ['http://localhost:3000', 'http://localhost:5000'];
   
+  server = listener || require('node:http').createServer(app);
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, host, () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+
   // Serve React build files in production (after all API routes)
   const sendLiveIndex = live && require('../scripts/live-frontend')(app, express);
   const serveBuild = !live && fs.existsSync(buildPath);
@@ -1348,28 +1357,25 @@ async function startServer() {
     });
   }
   
-  server = listener || require('node:http').createServer(app);
-  server.listen(port, host, () => {
-    const boundPort = server.address().port;
-    console.log(`API listening on ${host}:${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
-    if (origin) console.log(`DMS URL: ${origin.origin}`);
-    else console.log(`Local:   http://localhost:${boundPort}`);
-    const addresses = Object.values(os.networkInterfaces()).flat()
-      .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
-      .map(entry => entry.address);
-    for (const address of origin || host !== '0.0.0.0' ? [] : new Set(addresses)) {
-      console.log(`Network: http://${address}:${boundPort}`);
-    }
-    if (!addresses.length) console.log('Network: no active IPv4 network address');
-    if (live && process.env.DMS_LAUNCH_PIPE) {
-      const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
-      const launchUrl = origin?.origin || `http://${host === '0.0.0.0' ? addresses[0] || 'localhost' : 'localhost'}:${boundPort}`;
-      notice.on('connect', () => notice.end(launchUrl));
-      // The launcher closes its pipe after the first start. Watch restarts run independently.
-      notice.on('error', () => {});
-    }
-  });
-  
+  const boundPort = server.address().port;
+  console.log(`API listening on ${host}:${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
+  if (origin) console.log(`DMS URL: ${origin.origin}`);
+  else console.log(`Local:   http://localhost:${boundPort}`);
+  const addresses = Object.values(os.networkInterfaces()).flat()
+    .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
+    .map(entry => entry.address);
+  for (const address of origin || host !== '0.0.0.0' ? [] : new Set(addresses)) {
+    console.log(`Network: http://${address}:${boundPort}`);
+  }
+  if (!addresses.length) console.log('Network: no active IPv4 network address');
+  if (live && process.env.DMS_LAUNCH_PIPE) {
+    const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
+    const launchUrl = origin?.origin || `http://${host === '0.0.0.0' ? addresses[0] || 'localhost' : 'localhost'}:${boundPort}`;
+    notice.on('connect', () => notice.end(launchUrl));
+    // The launcher closes its pipe after the first start. Watch restarts run independently.
+    notice.on('error', () => {});
+  }
+
   // Initialize Socket.IO
   io = new Server(server, {
     cors: {
@@ -1443,7 +1449,10 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 // Only start server if not in test mode
 if (process.env.NODE_ENV !== 'test') {
   startServer().catch(async error => {
-    console.error(error.message);
+    console.error(error.code === 'EADDRINUSE'
+      ? `The DMS cannot start because ${error.address}:${error.port} is in use. Stop the other listener or choose a different port.`
+      : error.message);
+    if (server?.listening) await new Promise(resolve => server.close(resolve));
     await db.closeDb();
     process.exitCode = 1;
   });
