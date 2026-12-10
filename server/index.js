@@ -1,6 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('node:os');
+const { applyNetworkMode, transportOptions } = require('./lib/transport');
 const live = process.argv.includes('--live');
 if (live) process.env.NODE_ENV = 'production';
 const express = require('express');
@@ -13,10 +14,10 @@ const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+applyNetworkMode(process.env, process.argv);
 
 const { db, initDb, isSqlite } = require('./lib/db');
 const { seedUsers, retireDefaultPasswords } = require('./lib/seedUsers');
-const { transportOptions } = require('./lib/transport');
 
 const security = require('./lib/accountSecurity');
 const app = express();
@@ -25,7 +26,7 @@ const app = express();
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
   crossOriginOpenerPolicy: false,   // disable — requires HTTPS on non-localhost
-  strictTransportSecurity: false,   // disable HSTS — app runs on plain HTTP
+  strictTransportSecurity: process.env.DMS_NETWORK_MODE === 'zerotier',
   contentSecurityPolicy: {
     useDefaults: false,
     directives: {
@@ -1290,6 +1291,10 @@ let io;
 async function startServer() {
   const { host, origin, createListener } = transportOptions(process.env, __dirname);
   const listener = createListener?.(app);
+  const buildPath = process.env.DMS_BUILD_DIR || path.join(__dirname, '..', 'build');
+  if (!live && process.env.DMS_NETWORK_MODE === 'zerotier' && !fs.existsSync(path.join(buildPath, 'index.html'))) {
+    throw new Error('Build the frontend with npm run build before starting ZeroTier deployment.');
+  }
   await initDb();
   const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
   if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers();
@@ -1300,7 +1305,6 @@ async function startServer() {
     : ['http://localhost:3000', 'http://localhost:5000'];
   
   // Serve React build files in production (after all API routes)
-  const buildPath = process.env.DMS_BUILD_DIR || path.join(__dirname, '..', 'build');
   const sendLiveIndex = live && require('../scripts/live-frontend')(app, express);
   const serveBuild = !live && fs.existsSync(buildPath);
   if (serveBuild) {
@@ -1423,7 +1427,11 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Only start server if not in test mode
 if (process.env.NODE_ENV !== 'test') {
-  startServer();
+  startServer().catch(async error => {
+    console.error(error.message);
+    await db.closeDb();
+    process.exitCode = 1;
+  });
 }
 
 // Export for testing

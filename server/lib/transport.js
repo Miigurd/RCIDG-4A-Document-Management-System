@@ -2,6 +2,7 @@ const fs = require('node:fs');
 const https = require('node:https');
 const { X509Certificate } = require('node:crypto');
 const { isIP } = require('node:net');
+const { networkInterfaces } = require('node:os');
 const path = require('node:path');
 
 function configuredOrigin(value) {
@@ -18,11 +19,52 @@ function configuredOrigin(value) {
   return url;
 }
 
-function transportOptions(env, serverDir) {
+function zeroTierAddress(address, interfaces = networkInterfaces()) {
+  if (isIP(address) !== 4 || address.startsWith('127.') || address.startsWith('169.254.') || address === '0.0.0.0') {
+    throw new Error('Set DMS_BIND_HOST to the server’s managed ZeroTier IPv4 address.');
+  }
+  const entries = Object.entries(interfaces).filter(([name]) => /^(ZeroTier(?: |$)|zt[a-z0-9]+$)/i.test(name));
+  if (!entries.some(([, addresses]) => addresses.some(entry => !entry.internal && entry.address === address))) {
+    throw new Error('DMS_BIND_HOST is not assigned to a local ZeroTier interface.');
+  }
+  return address;
+}
+
+function applyNetworkMode(env, args) {
+  if (args.includes('--local-dev')) {
+    const port = Number(env.DMS_DEV_PORT || 5000);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid DMS_DEV_PORT.');
+    Object.assign(env, {
+      NODE_ENV: 'development',
+      DMS_NETWORK_MODE: 'local',
+      PORT: String(port),
+      DMS_BIND_HOST: '127.0.0.1',
+      DMS_TLS_CERT: '',
+      DMS_TLS_KEY: '',
+      WEBAUTHN_ORIGIN: `http://localhost:${port}`,
+      ALLOWED_ORIGINS: `http://localhost:${port}`,
+    });
+    return;
+  }
+  if (args.includes('--zerotier')) env.DMS_NETWORK_MODE = 'zerotier';
+  if (env.DMS_NETWORK_MODE === 'zerotier') {
+    env.NODE_ENV = 'production';
+    env.ALLOWED_ORIGINS = env.WEBAUTHN_ORIGIN || '';
+  }
+}
+
+function transportOptions(env, serverDir, interfaces) {
   const origin = configuredOrigin(env.WEBAUTHN_ORIGIN);
   const host = env.DMS_BIND_HOST || '0.0.0.0';
   const certPath = env.DMS_TLS_CERT;
   const keyPath = env.DMS_TLS_KEY;
+  if (env.DMS_NETWORK_MODE === 'zerotier') {
+    zeroTierAddress(host, interfaces);
+    if (!certPath || !keyPath || origin?.protocol !== 'https:' ||
+      !origin.hostname.includes('.') || origin.hostname.endsWith('.localhost')) {
+      throw new Error('ZeroTier deployment requires direct HTTPS and a private DNS hostname.');
+    }
+  }
   if (!certPath && !keyPath) return { host, origin, createListener: null };
   if (!certPath || !keyPath || origin?.protocol !== 'https:') {
     throw new Error('Direct HTTPS requires DMS_TLS_CERT, DMS_TLS_KEY, and an HTTPS WEBAUTHN_ORIGIN.');
@@ -48,4 +90,4 @@ function transportOptions(env, serverDir) {
   };
 }
 
-module.exports = { configuredOrigin, transportOptions };
+module.exports = { applyNetworkMode, configuredOrigin, transportOptions, zeroTierAddress };

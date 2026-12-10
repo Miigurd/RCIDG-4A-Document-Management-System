@@ -15,6 +15,8 @@
   "main": "desktop/main.js",
   "scripts": {
     "start:live": "node --watch-path=server/index.js --watch-path=server/lib --watch-path=scripts/live-frontend.js server/index.js --live",
+    "start:local": "node --watch-path=server/index.js --watch-path=server/lib --watch-path=scripts/live-frontend.js server/index.js --live --local-dev",
+    "start:zerotier": "node server/index.js --zerotier",
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",

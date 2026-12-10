@@ -4,9 +4,7 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 ## Run this local copy
 
-Open `scripts/windows/start-dms-production.bat` or run `npm run start:live` from the repository root on Windows. Open the printed Local URL on the server. For agency workstations, publish the DMS through the agency HTTPS reverse proxy and use its configured WebAuthn origin. The port comes from `PORT` in `server/.env` and defaults to 5000.
-
-The Windows launcher displays the browser URL and opens a separate DMS Production server window. Keep the server window open. With both dependency trees installed, the server compiles the frontend on startup. Saving a React, CSS, or public asset change automatically rebuilds the frontend and reloads open pages after a successful compile. Saving server code restarts the API. For a deployment that serves a fixed build, use the build and start commands below.
+Run `npm run start:local` from the development checkout and open the printed `http://localhost:5000` URL. The server binds to `127.0.0.1` and compiles the frontend on startup. Saving frontend files rebuilds the page, and saving server code restarts the API. Set `DMS_DEV_PORT` if you need a different local port. Use separate development data and credentials from the deployed server.
 
 ## Set up a fresh checkout
 
@@ -21,28 +19,30 @@ node -p "require('node:crypto').randomBytes(32).toString('hex')"
 
 Set `JWT_SECRET` in `server/.env` to the generated value. Use an existing installation's configuration when restoring its data. The example uses SQLite. To use PostgreSQL, set `DB_MODE=postgres` and the `PG_*` connection settings. Configure `ALLOWED_ORIGINS` for the addresses used by clients.
 
-```powershell
-npm run build
-npm --prefix server start
-```
+## ZeroTier-only HTTPS deployment
 
-For development, start the backend with `npm --prefix server start` and run `npm start` in a second terminal. The development server forwards API requests to port 5000.
+Authorize the DMS server and client computers on the private ZeroTier network. Assign the server a stable managed IPv4 address. Resolve a private DNS hostname to that managed address using internal DNS or a client hosts entry. Use a certificate whose subject alternative name covers the hostname and whose issuer is trusted by each client. A private CA can issue this certificate with no public domain registration. Install its public trust certificate on the authorized clients through your organization’s approved process. Configure the final hostname before enrolling security keys.
 
-## HTTPS for network access
-
-Use one agency DNS hostname for enrollment and sign-in. Point it at the DMS server or HTTPS reverse proxy. Use a certificate whose subject alternative name covers the hostname and whose issuing authority is trusted by each client. Configure the hostname before enrolling security keys.
-
-For direct HTTPS, set the following in `server/.env`. Put the PEM certificate chain and key in the ignored `server/tls` directory and restrict access to the key to the service identity. Replace the example hostname and port with the address users will open.
+On the server, put the certificate chain and private key in the ignored `server/tls` directory and restrict private key access to the service identity. Set the following in `server/.env`, replacing the example hostname and IP with the actual values.
 
 ```dotenv
 PORT=5000
-WEBAUTHN_ORIGIN=https://dms.example.gov:5000
-ALLOWED_ORIGINS=https://dms.example.gov:5000
+DMS_NETWORK_MODE=zerotier
+DMS_BIND_HOST=172.24.244.10
+WEBAUTHN_ORIGIN=https://dms.example.test:5000
 DMS_TLS_CERT=./tls/fullchain.pem
 DMS_TLS_KEY=./tls/privkey.pem
 ```
 
-For a reverse proxy on the same host, set `DMS_BIND_HOST=127.0.0.1`, leave both TLS paths empty, and set `WEBAUTHN_ORIGIN` and `ALLOWED_ORIGINS` to the proxy's HTTPS address. Forward the site, API, and Socket.IO requests to the backend and enable WebSocket upgrades. Keep the backend port local. For direct HTTPS, allow the configured port from the approved client network only.
+On Windows, run the firewall script from an elevated PowerShell on the server, using the same address and port. It scopes the inbound rule to the selected ZeroTier interface and retires the old broad DMS ZeroTier rule. Stop any legacy DMS listener before switching the deployment.
+
+```powershell
+.\scripts\windows\enable-zerotier-access.ps1 -Address 172.24.244.10 -Port 5000
+npm run build
+npm run start:zerotier
+```
+
+Deployment startup requires a local ZeroTier interface with the configured IP and a matching TLS certificate and key. It serves the frontend and API on that one IP over HTTPS and uses the configured HTTPS origin for WebAuthn. From an authorized client, check that the hostname loads with a trusted certificate before activating `admin`. Verify the DMS port is unreachable over the office LAN and from an off-network client.
 
 ## Account rollout and recovery
 
