@@ -1,3 +1,4 @@
+import { credentialRequest } from '../accountCredentials';
 import { useState, useEffect, useRef } from 'react';
 import { API_BASE, DEFAULT_FROM, RECEIVED_BY, SECTION_LABELS } from '../constants';
 
@@ -96,13 +97,8 @@ export function useAuth() {
     setApiError('');
     setIsLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: trimmedUsername, password: loginPassword }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(data.error || 'Login failed');
+      const data = await credentialRequest('/auth/login',{username:trimmedUsername,password:loginPassword});
+      setLoginPassword('');
 
       const loggedUser = data.user; // { username, role, section }
       setAuthToken(data.token);

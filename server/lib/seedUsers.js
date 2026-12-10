@@ -42,4 +42,26 @@ async function seedUsers() {
   console.log('User seeding complete!');
 }
 
-module.exports = { seedUsers };
+async function retireDefaultPasswords() {
+  for (const fixture of DEFAULT_USERS) {
+    const u = await db.securityTransaction(
+      async (q) =>
+        (await q('SELECT id,username,password FROM users WHERE username=?', [fixture.username]))[0],
+    );
+    if (!u || !(await bcrypt.compare(fixture.password, u.password))) continue;
+    await db.securityTransaction(async (q) => {
+      const updated = await q(
+        "UPDATE users SET password='!',pending=1,session_version=session_version+1 WHERE id=? AND password=? RETURNING id",
+        [u.id, u.password],
+      );
+      if (updated.length)
+        await require('./accountSecurity').audit(
+          q,
+          'system',
+          u.username,
+          'default password retired',
+        );
+    });
+  }
+}
+module.exports = { seedUsers, retireDefaultPasswords };

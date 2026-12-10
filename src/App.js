@@ -1,3 +1,4 @@
+import AccountCredentials from './components/AccountCredentials';
 import { useState, useMemo, useEffect, useRef } from 'react';
 import './App.css';
 
@@ -168,6 +169,18 @@ function App() {
     setActiveSection('MC Master List');
   };
 
+  useEffect(() => {
+    const expire = (event) => {
+      if (event.detail === authToken && authToken) {
+        logout();
+        setView('login');
+        setActiveSection('MC Master List');
+      }
+    };
+    window.addEventListener('dms-session-expired', expire);
+    return () => window.removeEventListener('dms-session-expired', expire);
+  }, [authToken, logout]);
+
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
     <div className="app-shell">
@@ -193,6 +206,9 @@ function App() {
           />
 
           <main className="content">
+            <details className="account-settings"><summary>My account</summary>
+              <AccountCredentials isMc={isMc} token={authToken} onChanged={handleLogout} />
+            </details>
             <Toolbar
               activeSection={activeSection}
               isMc={isMc}
@@ -227,7 +243,7 @@ function App() {
 
             <div className="content__body">
               {activeSection === 'User Management' ? (
-                <UserManagement
+                <UserManagement authToken={authToken}
                   users={users}
                   isLoading={usersLoading}
                   loadUsers={loadUsers}

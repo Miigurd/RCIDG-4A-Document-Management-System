@@ -60,12 +60,7 @@ describe('Authentication API', () => {
     });
 
     test('should successfully login with correct credentials', async () => {
-      const response = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'admin',
-          password: 'admin123'
-        });
+      const response = await require('./loginMc')(app);
 
       expect(response.status).toBe(200);
       expect(response.body.token).toBeDefined();
@@ -75,16 +70,11 @@ describe('Authentication API', () => {
     });
 
     test('should return user role and section', async () => {
-      const response = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'admin',
-          password: 'admin123'
-        });
+      const response = await require('./loginMc')(app);
 
       expect(response.status).toBe(200);
       expect(response.body.user.role).toBeDefined();
-      expect(['admin', 'user']).toContain(response.body.user.role);
+      expect(['MC', 'SECTION', 'VIEWER']).toContain(response.body.user.role);
     });
   });
 
@@ -93,12 +83,7 @@ describe('Authentication API', () => {
 
     beforeAll(async () => {
       // Get a valid token
-      const loginResponse = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'admin',
-          password: 'admin123'
-        });
+      const loginResponse = await require('./loginMc')(app);
       
       validToken = loginResponse.body.token;
     });

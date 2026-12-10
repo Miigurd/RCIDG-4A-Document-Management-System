@@ -1,9 +1,9 @@
+import { makeApiFetch } from '../utils';
 import { useEffect, useState } from 'react';
 import { SECTIONS, SECTION_LABELS, parseSections, serializeSections } from '../constants';
 
 const EMPTY_FORM = {
   username: '',
-  password: '',
   role: 'SECTION',
   sections: ['INVES'],
   isActive: true,
@@ -11,6 +11,7 @@ const EMPTY_FORM = {
 
 export default function UserManagement({
   users,
+  authToken,
   isLoading,
   loadUsers,
   createUser,
@@ -18,6 +19,8 @@ export default function UserManagement({
   deleteUser,
   currentUser,
 }) {
+  const [notices, setNotices] = useState([]);
+  const [issued, setIssued] = useState(null);
   const [modal, setModal] = useState({ open: false, mode: 'add', user: null });
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
@@ -26,7 +29,10 @@ export default function UserManagement({
 
   useEffect(() => {
     loadUsers();
-  }, [loadUsers]);
+    makeApiFetch(authToken)('/users/recovery-notices')
+      .then((data) => setNotices(data.notices || []))
+      .catch((e) => setFormError(e.message));
+  }, [loadUsers, authToken]);
 
   const openAdd = () => {
     setForm(EMPTY_FORM);
@@ -37,7 +43,6 @@ export default function UserManagement({
   const openEdit = (user) => {
     setForm({
       username: user.username,
-      password: '',
       role: user.role,
       sections: parseSections(user.section).length > 0 ? parseSections(user.section) : ['INVES'],
       isActive: user.isActive === 1 || user.isActive === true,
@@ -57,12 +62,12 @@ export default function UserManagement({
     setIsSaving(true);
     try {
       if (modal.mode === 'add') {
-        await createUser({
+        const invite = await createUser({
           username: form.username.trim(),
-          password: form.password,
           role: form.role,
           section: form.role === 'SECTION' ? serializeSections(form.sections) : null,
         });
+        setIssued({ username: invite.user.username, code: invite.code });
       } else {
         const fields = {
           username: form.username.trim(),
@@ -70,7 +75,6 @@ export default function UserManagement({
           section: form.role === 'SECTION' ? serializeSections(form.sections) : null,
           isActive: form.isActive ? 1 : 0,
         };
-        if (form.password) fields.password = form.password;
         await updateUser(modal.user.id, fields);
       }
       closeModal();
@@ -102,6 +106,33 @@ export default function UserManagement({
 
   return (
     <div className="user-management">
+      {notices.map((n) => (
+        <p key={n.created + n.user_id}>
+          Notify {n.username} of password recovery through a verified agency contact.{' '}
+          <button
+            onClick={async () => {
+              try {
+                await makeApiFetch(authToken)(`/users/${n.user_id}/notice-completed`, {
+                  method: 'POST',
+                  body: JSON.stringify({ created: n.created }),
+                });
+                setNotices((list) => list.filter((item) => item !== n));
+              } catch (e) {
+                setFormError(e.message);
+              }
+            }}
+          >
+            Mark owner notified
+          </button>
+        </p>
+      ))}
+      {issued && (
+        <p role="status">
+          Hand this code to {issued.username} after verifying identity. It expires in 30 minutes.{' '}
+          <code>{issued.code}</code> <button onClick={() => setIssued(null)}>Dismiss</button>
+        </p>
+      )}
+      {formError && !modal.open && <p role="alert">{formError}</p>}
       <div className="user-management__header">
         <h2 className="user-management__title">User Management</h2>
         <button className="user-management__add-btn" onClick={openAdd}>
@@ -139,7 +170,9 @@ export default function UserManagement({
                   <tr
                     key={user.id}
                     className={
-                      !isActive ? 'user-management__row user-management__row--inactive' : 'user-management__row'
+                      !isActive
+                        ? 'user-management__row user-management__row--inactive'
+                        : 'user-management__row'
                     }
                   >
                     <td className="user-management__cell-num">{idx + 1}</td>
@@ -148,19 +181,46 @@ export default function UserManagement({
                       {isSelf && <span className="user-management__you"> (you)</span>}
                     </td>
                     <td>
-                      <span className={`user-management__role user-management__role--${user.role.toLowerCase()}`}>
+                      <span
+                        className={`user-management__role user-management__role--${user.role.toLowerCase()}`}
+                      >
                         {user.role}
                       </span>
                     </td>
-                    <td>{user.section
-                      ? parseSections(user.section).map(s => SECTION_LABELS[s] || s).join(', ')
-                      : <span style={{ color: '#aaa' }}>N/A</span>}</td>
                     <td>
-                      <span className={`user-management__status user-management__status--${isActive ? 'active' : 'inactive'}`}>
-                        {isActive ? 'Active' : 'Inactive'}
+                      {user.section ? (
+                        parseSections(user.section)
+                          .map((s) => SECTION_LABELS[s] || s)
+                          .join(', ')
+                      ) : (
+                        <span style={{ color: '#aaa' }}>N/A</span>
+                      )}
+                    </td>
+                    <td>
+                      <span
+                        className={`user-management__status user-management__status--${isActive ? 'active' : 'inactive'}`}
+                      >
+                        {isActive ? (user.pending ? 'Pending activation' : 'Active') : 'Disabled'}
                       </span>
                     </td>
                     <td className="user-management__actions">
+                      {isActive && (user.pending || user.role !== 'MC') ? (
+                        <button
+                          onClick={async () => {
+                            try {
+                              const result = await makeApiFetch(authToken)(
+                                '/users/' + user.id + '/code',
+                                { method: 'POST' },
+                              );
+                              setIssued({ username: user.username, code: result.code });
+                            } catch (err) {
+                              setFormError(err.message);
+                            }
+                          }}
+                        >
+                          {user.pending ? 'Reissue activation code' : 'Initiate password reset'}
+                        </button>
+                      ) : null}
                       <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
                         Edit
                       </button>
@@ -220,20 +280,6 @@ export default function UserManagement({
                 </label>
 
                 <label>
-                  Password
-                  {modal.mode === 'edit' && (
-                    <span className="user-management__hint"> (blank = keep current)</span>
-                  )}
-                  <input
-                    type="password"
-                    value={form.password}
-                    onChange={(e) => setForm((f) => ({ ...f, password: e.target.value }))}
-                    required={modal.mode === 'add'}
-                    autoComplete="new-password"
-                  />
-                </label>
-
-                <label>
                   Role
                   <select
                     value={form.role}
@@ -241,7 +287,12 @@ export default function UserManagement({
                       setForm((f) => ({
                         ...f,
                         role: e.target.value,
-                        sections: (e.target.value === 'MC' || e.target.value === 'VIEWER') ? [] : (f.sections?.length ? f.sections : ['INVES']),
+                        sections:
+                          e.target.value === 'MC' || e.target.value === 'VIEWER'
+                            ? []
+                            : f.sections?.length
+                              ? f.sections
+                              : ['INVES'],
                       }))
                     }
                   >
@@ -294,11 +345,7 @@ export default function UserManagement({
                     Cancel
                   </button>
                   <button type="submit" disabled={isSaving}>
-                    {isSaving
-                      ? 'Saving...'
-                      : modal.mode === 'add'
-                      ? 'Create User'
-                      : 'Save Changes'}
+                    {isSaving ? 'Saving...' : modal.mode === 'add' ? 'Create User' : 'Save Changes'}
                   </button>
                 </div>
               </div>
@@ -313,8 +360,8 @@ export default function UserManagement({
           <div className="modal__card">
             <h3>Confirm Delete</h3>
             <p>
-              Permanently remove <strong>{deleteConfirm.username}</strong>?{' '}
-              This action cannot be undone.
+              Permanently remove <strong>{deleteConfirm.username}</strong>? This action cannot be
+              undone.
             </p>
             <div className="modal__actions modal__actions--spread">
               <div />
@@ -322,7 +369,11 @@ export default function UserManagement({
                 <button type="button" className="secondary" onClick={() => setDeleteConfirm(null)}>
                   Cancel
                 </button>
-                <button type="button" className="danger" onClick={() => handleDelete(deleteConfirm)}>
+                <button
+                  type="button"
+                  className="danger"
+                  onClick={() => handleDelete(deleteConfirm)}
+                >
                   Delete
                 </button>
               </div>

@@ -1,3 +1,4 @@
+import AccountCredentials from './AccountCredentials';
 import loginBg from '../assets/login-bg.png';
 import logo from '../assets/cidg-logo.svg';
 
@@ -48,6 +49,7 @@ export default function LoginPage({
               {isLoading ? 'Signing In...' : 'Sign In'}
             </button>
           </form>
+          <AccountCredentials />
         </div>
       </div>
     </section>

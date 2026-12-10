@@ -2616,3 +2616,22 @@ a {
 }
 
 
+
+.account-settings {
+  align-self: flex-end;
+  max-width: 100%;
+}
+.account-settings summary, .account-access > button {
+  cursor: pointer;
+  font: inherit;
+  color: #214567;
+}
+.account-access > button {
+  background: transparent;
+  border: 0;
+  padding: .65rem .35rem;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.account-access .login__form { max-width: 28rem; }
+.account-access [role="status"] { overflow-wrap: anywhere; }

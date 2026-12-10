@@ -21,9 +21,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
     await new Promise(resolve => setTimeout(resolve, 1000));
 
     // Login to get token
-    const loginResponse = await request(app)
-      .post('/auth/login')
-      .send({ username: 'admin', password: 'admin123' });
+    const loginResponse = await require('./loginMc')(app);
     
     authToken = loginResponse.body.token;
   });

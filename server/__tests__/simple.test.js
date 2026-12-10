@@ -30,12 +30,7 @@ describe('Simple Auth Test', () => {
   test('should login with admin credentials', async () => {
     console.log('Testing login...');
     
-    const response = await request(app)
-      .post('/auth/login')
-      .send({
-        username: 'admin',
-        password: 'admin123'
-      });
+    const response = await require('./loginMc')(app);
 
     console.log('Response status:', response.status);
     console.log('Response body:', response.body);

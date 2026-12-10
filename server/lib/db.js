@@ -51,7 +51,7 @@ async function initDb() {
         version INTEGER DEFAULT 1
       );
     `);
-    
+
     // Add new columns if they don't exist (for existing databases)
     try {
       await runSqlite(`ALTER TABLE records ADD COLUMN version INTEGER DEFAULT 1;`);
@@ -91,7 +91,7 @@ async function initDb() {
         updatedAt TEXT
       );
     `);
-    
+
     // Add permissions column if it doesn't exist
     try {
       await runSqlite(`ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT '{}';`);
@@ -117,21 +117,29 @@ async function initDb() {
 
     // Add section/ctrl-no columns to audit_logs (idempotent migration)
     for (const col of ['section TEXT', 'sectionCtrlNo TEXT', 'mcCtrlNo TEXT']) {
-      try { await runSqlite(`ALTER TABLE audit_logs ADD COLUMN ${col};`); } catch (_) {}
+      try {
+        await runSqlite(`ALTER TABLE audit_logs ADD COLUMN ${col};`);
+      } catch (_) {}
     }
-    
+
     // Create indexes for better query performance
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_section ON records(section);`);
-    await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_dateReceived ON records(dateReceived);`);
+    await runSqlite(
+      `CREATE INDEX IF NOT EXISTS idx_records_dateReceived ON records(dateReceived);`,
+    );
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_targetDate ON records(targetDate);`);
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_status ON records(status);`);
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_mcCtrlNo ON records(mcCtrlNo);`);
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_createdBy ON records(createdBy);`);
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_records_actionTaken ON records(actionTaken);`);
-    await runSqlite(`CREATE INDEX IF NOT EXISTS idx_counters_scope_section ON counters(scope, section);`);
+    await runSqlite(
+      `CREATE INDEX IF NOT EXISTS idx_counters_scope_section ON counters(scope, section);`,
+    );
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);`);
     await runSqlite(`CREATE INDEX IF NOT EXISTS idx_audit_logs_recordId ON audit_logs(recordId);`);
-    await runSqlite(`CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`);
+    await runSqlite(
+      `CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`,
+    );
   } else {
     pgPool = new Pool({
       host: process.env.PG_HOST,
@@ -168,7 +176,7 @@ async function initDb() {
         version INTEGER DEFAULT 1
       );
     `);
-    
+
     // Add new columns if they don't exist (for existing databases)
     try {
       await pgPool.query(`ALTER TABLE records ADD COLUMN version INTEGER DEFAULT 1;`);
@@ -207,7 +215,7 @@ async function initDb() {
         updatedAt TEXT
       );
     `);
-    
+
     // Add permissions column if it doesn't exist
     try {
       await pgPool.query(`ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT '{}';`);
@@ -233,23 +241,58 @@ async function initDb() {
 
     // Add section/ctrl-no columns to audit_logs (idempotent migration)
     for (const col of ['section TEXT', '"sectionCtrlNo" TEXT', '"mcCtrlNo" TEXT']) {
-      try { await pgPool.query(`ALTER TABLE audit_logs ADD COLUMN ${col};`); } catch (_) {}
+      try {
+        await pgPool.query(`ALTER TABLE audit_logs ADD COLUMN ${col};`);
+      } catch (_) {}
     }
-    
+
     // Create indexes for better query performance
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_section ON records(section);`);
-    await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_dateReceived ON records(dateReceived);`);
+    await pgPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_records_dateReceived ON records(dateReceived);`,
+    );
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_targetDate ON records(targetDate);`);
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_status ON records(status);`);
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_mcCtrlNo ON records(mcCtrlNo);`);
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_createdBy ON records(createdBy);`);
-    await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_records_actionTaken ON records(actionTaken);`);
-    await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_counters_scope_section ON counters(scope, section);`);
+    await pgPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_records_actionTaken ON records(actionTaken);`,
+    );
+    await pgPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_counters_scope_section ON counters(scope, section);`,
+    );
     await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_users_username ON users(username);`);
-    await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_recordId ON audit_logs(recordId);`);
-    await pgPool.query(`CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`);
+    await pgPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_audit_logs_recordId ON audit_logs(recordId);`,
+    );
+    await pgPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`,
+    );
   }
   await migratePsmuSection();
+  const columns = {
+    pending: 'INTEGER DEFAULT 0 NOT NULL',
+    session_version: 'INTEGER DEFAULT 1 NOT NULL',
+    keys_json: "TEXT DEFAULT '[]' NOT NULL",
+    backup_hash: 'TEXT',
+  };
+  await securityTransaction(async (query) => {
+    const existing = isSqlite ? await query('PRAGMA table_info(users)') : [];
+    for (const [name, type] of Object.entries(columns)) {
+      if (isSqlite && existing.some((column) => column.name === name)) continue;
+      const modifier = isSqlite ? '' : 'IF NOT EXISTS ';
+      await query('ALTER TABLE users ADD COLUMN ' + modifier + name + ' ' + type);
+    }
+    await query(
+      'CREATE TABLE IF NOT EXISTS account_codes (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, purpose TEXT NOT NULL, digest TEXT NOT NULL, expires TEXT NOT NULL)',
+    );
+    await query(
+      'CREATE TABLE IF NOT EXISTS recovery_notices(user_id INTEGER NOT NULL, created TEXT NOT NULL, completed_by TEXT)',
+    );
+    await query(
+      'CREATE TABLE IF NOT EXISTS security_events (actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, occurred TEXT NOT NULL)',
+    );
+  });
 }
 
 async function migratePsmuSection() {
@@ -270,6 +313,37 @@ async function migratePsmuSection() {
     }
   } finally {
     client?.release();
+  }
+}
+
+// A dedicated connection keeps unrelated requests outside this transaction.
+async function securityTransaction(work) {
+  const conn = isSqlite ? new sqlite3.Database(sqlitePath) : await pgPool.connect();
+  if (isSqlite) conn.configure('busyTimeout', 10000);
+  async function query(sql, values = []) {
+    if (isSqlite)
+      return new Promise((resolve, reject) =>
+        conn.all(sql, values, (err, rows) => (err ? reject(err) : resolve(rows))),
+      );
+    let index = 0;
+    return (
+      await conn.query(
+        sql.replace(/\?/g, () => '$' + ++index),
+        values,
+      )
+    ).rows;
+  }
+  try {
+    await query(isSqlite ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    const result = await work(query);
+    await query('COMMIT');
+    return result;
+  } catch (error) {
+    await query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    if (isSqlite) await new Promise((resolve) => conn.close(resolve));
+    else conn.release();
   }
 }
 
@@ -1219,9 +1293,9 @@ function calculateStatus(record) {
 
 async function listUsers() {
   if (isSqlite) {
-    return await allSqlite('SELECT id, username, role, section, isActive, createdAt FROM users ORDER BY role ASC, username ASC;');
+    return await allSqlite('SELECT id, username, role, section, pending, isActive, createdAt FROM users ORDER BY role ASC, username ASC;');
   }
-  const result = await pgPool.query('SELECT id, username, role, section, "isActive", "createdAt" FROM users ORDER BY role ASC, username ASC;');
+  const result = await pgPool.query('SELECT id, username, role, section, pending, isActive AS "isActive", createdAt AS "createdAt" FROM users ORDER BY role ASC, username ASC;');
   return result.rows;
 }
 
@@ -1292,6 +1366,7 @@ function closeDb() {
 
 module.exports = {
   db: {
+    securityTransaction,
     createRecord,
     listRecords,
     getRecord,

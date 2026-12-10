@@ -15,8 +15,9 @@ const { Server } = require('socket.io');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const { db, initDb, isSqlite } = require('./lib/db');
-const { seedUsers } = require('./lib/seedUsers');
+const { seedUsers, retireDefaultPasswords } = require('./lib/seedUsers');
 
+const security = require('./lib/accountSecurity');
 const app = express();
 
 // Security Headers
@@ -60,8 +61,9 @@ const asyncHandler = (fn) => (req, res, next) => {
 // Rate Limiting
 const loginLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
+  skipSuccessfulRequests: true,
   max: Number(process.env.LOGIN_RATE_LIMIT || 10), // env-overridable; set LOGIN_RATE_LIMIT=50 in .env for testing
-  message: 'Too many login attempts, please try again later',
+  message: { error: 'Too many login attempts, please try again later' },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -175,20 +177,57 @@ const DEFAULT_RECEIVED_BY = {
 
 function signToken(user) {
   return jwt.sign(
-    { username: user.username, role: user.role, section: user.section },
+    {
+      id: user.id,
+      session_version: user.session_version,
+      username: user.username,
+      role: user.role,
+      section: user.section,
+    },
     jwtSecret,
-    { expiresIn: '8h' }
+    { expiresIn: '8h' },
   );
 }
 
-function authMiddleware(req, res, next) {
+async function verifiedSession(token) {
+  const claims = jwt.verify(token, jwtSecret);
+  const u = claims.id && (await db.getUserById(claims.id));
+  if (
+    !security.enabled(u) ||
+    claims.session_version !== u.session_version ||
+    claims.role !== u.role ||
+    claims.username !== u.username ||
+    claims.section !== u.section ||
+    (u.role === 'MC' && !JSON.parse(u.keys_json).length)
+  )
+    throw new Error('Session expired');
+  return claims;
+}
+async function broadcastRecord(event, data) {
+  if (!io) return;
+  for (const socket of io.of('/').sockets.values()) {
+    try {
+      const account = await verifiedSession(socket.handshake.auth.token);
+      if (account.role === 'SECTION' && !parseSections(account.section).map(normalizeSection).includes(normalizeSection(data.section))) continue;
+      socket.emit(event, data);
+    } catch {
+      socket.disconnect(true);
+    }
+  }
+}
+function disconnectUser(id) {
+  io?.in('user:' + id).disconnectSockets(true);
+}
+
+async function authMiddleware(req, res, next) {
   const auth = req.headers.authorization || '';
-  const bearerToken = auth.replace('Bearer ', '');
+  const bearerToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const queryToken = typeof req.query?.token === 'string' ? req.query.token : '';
   const token = bearerToken || queryToken;
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
-    req.user = jwt.verify(token, jwtSecret);
+    req.user = await verifiedSession(token);
+    req.user.rawSection = req.user.section;
     req.user.sections = parseSections(req.user.section).map(normalizeSection);
     req.user.section = serializeSections(req.user.sections);
     return next();
@@ -409,28 +448,12 @@ function formatMcCtrlNo(prefix, dateStr, seq) {
   return `${prefix}-MC-${date}-${padded}`;
 }
 
-app.post('/auth/login', loginLimiter, validateInput({
-  username: { required: true, type: 'string' },
-  password: { required: true, type: 'string' }
-}), asyncHandler(async (req, res) => {
-  try {
-    const { username, password } = sanitizeInput(req.body);
-    const user = await db.getUserByUsername(username);
-    if (!user) return res.status(401).json({ error: 'Invalid credentials' });
-    
-    const ok = await bcrypt.compare(password || '', user.password);
-    if (!ok) return res.status(401).json({ error: 'Invalid credentials' });
-    
-    const tokenData = { username: user.username, role: user.role, section: user.section };
-    return res.json({ 
-      token: signToken(tokenData), 
-      user: { username: user.username, role: user.role, section: user.section } 
-    });
-  } catch (error) {
-    console.error('Login error:', error);
-    return res.status(500).json({ error: 'Login failed' });
-  }
-}));
+function validAccountSection(value) {
+  if (typeof value !== 'string') return false;
+  const sections = parseSections(value);
+  return Array.isArray(sections) && sections.length > 0 && sections.every(name => Object.hasOwn(DEFAULT_FROM, normalizeSection(name)));
+}
+security.install({ validAccountSection, app, auth: authMiddleware, mc: requireRole(['MC']), limiter: loginLimiter, sign: signToken, disconnect: disconnectUser });
 
 app.get('/auth/verify', authMiddleware, (req, res) => {
   res.json({ user: req.user });
@@ -438,11 +461,7 @@ app.get('/auth/verify', authMiddleware, (req, res) => {
 
 // Refresh token — issues a new 8-hour token if the existing one is still valid
 app.post('/auth/refresh', authMiddleware, (req, res) => {
-  const freshToken = signToken({
-    username: req.user.username,
-    role: req.user.role,
-    section: req.user.section,
-  });
+  const freshToken = signToken({ ...req.user, section: req.user.rawSection });
   res.json({ token: freshToken });
 });
 
@@ -536,7 +555,7 @@ app.post('/records', authMiddleware, denyViewer, async (req, res) => {
   
   // Emit real-time event (includes creator username so clients can ignore their own actions)
   if (io) {
-    io.emit('record_created', { ...recordWithRemarks, _actionBy: req.user.username });
+    await broadcastRecord('record_created', { ...recordWithRemarks, _actionBy: req.user.username });
   }
   
   res.json(recordWithRemarks);
@@ -726,7 +745,7 @@ app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
     
     // Emit real-time event (includes updater username so clients can ignore their own actions)
     if (io) {
-      io.emit('record_updated', { ...updatedWithRemarks, _actionBy: req.user.username });
+      await broadcastRecord('record_updated', { ...updatedWithRemarks, _actionBy: req.user.username });
     }
     
     res.json(updatedWithRemarks);
@@ -785,7 +804,7 @@ app.delete('/records/:id', authMiddleware, denyViewer, asyncHandler(async (req, 
     
     // Emit real-time event (includes deleter username so clients can ignore their own actions)
     if (io) {
-      io.emit('record_deleted', { id: req.params.id, section, dateReceived, _actionBy: req.user.username });
+      await broadcastRecord('record_deleted', { id: req.params.id, section, dateReceived, _actionBy: req.user.username });
     }
     
     return res.json({ 
@@ -1106,7 +1125,7 @@ app.get('/config/defaults', authMiddleware, (_req, res) => {
 app.get('/users/list', authMiddleware, asyncHandler(async (_req, res) => {
   const rows = await db.listUsers();
   const users = rows
-    .filter((u) => u.isActive === 1 || u.isActive === true)
+    .filter(security.enabled)
     .map((u) => ({
       id: u.id,
       label: u.section ? `${u.username} (${u.section})` : `${u.username} (${u.role})`,
@@ -1123,67 +1142,86 @@ app.get('/users', authMiddleware, requireRole(['MC']), asyncHandler(async (_req,
   res.json({ users });
 }));
 
-// POST /users — create new user (MC only)
-app.post('/users', authMiddleware, requireRole(['MC']), asyncHandler(async (req, res) => {
-  const { username, password, role, section } = sanitizeInput(req.body);
-  if (!username || !password || !role) {
-    return res.status(400).json({ error: 'username, password, and role are required' });
-  }
-  if (!['MC', 'SECTION'].includes(role)) {
-    return res.status(400).json({ error: 'role must be MC or SECTION' });
-  }
-  if (role === 'SECTION' && !section) {
-    return res.status(400).json({ error: 'section is required for SECTION role' });
-  }
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'password must be at least 6 characters' });
-  }
-  const existing = await db.getUserByUsername(username);
-  if (existing) {
-    return res.status(409).json({ error: 'Username already exists' });
-  }
-  const hashed = await bcrypt.hash(password, 10);
-  const created = await db.createUser({ username, password: hashed, role, section: section || null });
-  res.status(201).json({
-    user: { id: created.id, username: created.username, role: created.role, section: created.section, isActive: created.isActive },
-  });
-}));
-
-// PUT /users/:id — update user fields (MC only)
-app.put('/users/:id', authMiddleware, requireRole(['MC']), asyncHandler(async (req, res) => {
-  const { password, role, section, isActive, username } = sanitizeInput(req.body);
-  const target = await db.getUserById(Number(req.params.id));
-  if (!target) return res.status(404).json({ error: 'User not found' });
-  // Prevent self-deactivation
-  if (target.username === req.user.username && (isActive === 0 || isActive === false)) {
-    return res.status(400).json({ error: 'Cannot deactivate your own account' });
-  }
-  const fields = {};
-  if (password !== undefined && password !== '') {
-    if (password.length < 6) return res.status(400).json({ error: 'password must be at least 6 characters' });
-    fields.password = await bcrypt.hash(password, 10);
-  }
-  if (role !== undefined) fields.role = role;
-  if (section !== undefined) fields.section = section || null;
-  if (isActive !== undefined) fields.isActive = isActive;
-  if (username !== undefined && username !== '') fields.username = username;
-
-  const updated = await db.updateUser(Number(req.params.id), fields);
-  res.json({
-    user: { id: updated.id, username: updated.username, role: updated.role, section: updated.section, isActive: updated.isActive },
-  });
-}));
+app.put(
+  '/users/:id',
+  authMiddleware,
+  requireRole(['MC']),
+  asyncHandler(async (req, res) => {
+    const { username, role, section, isActive, password } = req.body;
+    if (
+      password !== undefined ||
+      (role !== undefined && !['MC', 'SECTION', 'VIEWER'].includes(role)) ||
+      (username !== undefined && (typeof username !== 'string' || !username.trim())) ||
+      (isActive !== undefined && ![true, false, 0, 1].includes(isActive))
+    )
+      return res.status(400).json({ error: 'Invalid account update' });
+    const id = Number(req.params.id);
+    const result = await db.securityTransaction(async (q) => {
+      const actor = await security.lockedUser(q, 'id', req.user.id);
+      if (
+        !security.enabled(actor) ||
+        actor.role !== 'MC' ||
+        actor.session_version !== req.user.session_version
+      )
+        return { error: 'Sign in again' };
+      const target = await security.lockedUser(q, 'id', id);
+      if (!target) return null;
+      const name = username?.trim() ?? target.username;
+      const nextRole = role ?? target.role;
+      const nextSection = nextRole === 'SECTION' ? (section ?? target.section) : null;
+      if (nextRole === 'SECTION' && !validAccountSection(nextSection))
+        return { error: 'Section is required' };
+      const enabled = isActive === undefined ? security.active(target) : Boolean(isActive);
+      if (id === req.user.id && (!enabled || nextRole !== target.role))
+        return { error: 'Cannot disable or change your own role' };
+      const pending = target.pending || (nextRole === 'MC' && target.role !== 'MC') ? 1 : 0;
+      await q(
+        'UPDATE users SET username=?,role=?,section=?,isActive=?,pending=?,updatedAt=?,session_version=session_version+1 WHERE id=?',
+        [name, nextRole, nextSection, enabled, pending, new Date().toISOString(), id],
+      );
+      await q('DELETE FROM account_codes WHERE user_id=?', [id]);
+      await security.audit(
+        q,
+        req.user.username,
+        name,
+        `account updated (role ${target.role} to ${nextRole}, enabled ${enabled})`,
+      );
+      return { user: security.summary(await security.lockedUser(q, 'id', id)) };
+    });
+    if (!result || result.error)
+      return res.status(result ? 400 : 404).json(result || { error: 'User not found' });
+    disconnectUser(id);
+    res.json(result);
+  }),
+);
 
 // DELETE /users/:id — permanently remove user (MC only)
-app.delete('/users/:id', authMiddleware, requireRole(['MC']), asyncHandler(async (req, res) => {
-  const target = await db.getUserById(Number(req.params.id));
-  if (!target) return res.status(404).json({ error: 'User not found' });
-  if (target.username === req.user.username) {
-    return res.status(400).json({ error: 'Cannot delete your own account' });
-  }
-  await db.deleteUser(Number(req.params.id));
-  res.json({ ok: true });
-}));
+app.delete(
+  '/users/:id',
+  authMiddleware,
+  requireRole(['MC']),
+  asyncHandler(async (req, res) => {
+    const target = await db.getUserById(Number(req.params.id));
+    if (!target) return res.status(404).json({ error: 'User not found' });
+    if (target.username === req.user.username) {
+      return res.status(400).json({ error: 'Cannot delete your own account' });
+    }
+    await db.securityTransaction(async (q) => {
+      const actor = await security.lockedUser(q, 'id', req.user.id);
+      if (
+        !security.enabled(actor) ||
+        actor.role !== 'MC' ||
+        actor.session_version !== req.user.session_version
+      )
+        throw Object.assign(new Error('Sign in again'), { status: 401 });
+      await q('DELETE FROM account_codes WHERE user_id=?', [target.id]);
+      await q('DELETE FROM users WHERE id=?', [target.id]);
+      await security.audit(q, req.user.username, target.username, 'account deleted');
+    });
+    disconnectUser(target.id);
+    res.json({ ok: true });
+  }),
+);
 
 // Serve uploaded files — authentication required to prevent unauthorised file access
 app.use('/uploads', authMiddleware, express.static(uploadDir));
@@ -1226,7 +1264,9 @@ let io;
 
 async function startServer() {
   await initDb();
-  await seedUsers();
+  const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
+  if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers();
+  else await retireDefaultPasswords();
   const port = Number(process.env.PORT || 5000);
   const host = '0.0.0.0'; // Listen on all network interfaces
   const allowedOrigins = process.env.ALLOWED_ORIGINS
@@ -1291,14 +1331,14 @@ async function startServer() {
   });
   
   // Socket.IO authentication middleware
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     const token = socket.handshake.auth.token;
     if (!token) {
       return next(new Error('Authentication required'));
     }
     
     try {
-      const decoded = jwt.verify(token, jwtSecret);
+      const decoded = await verifiedSession(token);
       socket.user = decoded;
       next();
     } catch (err) {
@@ -1308,6 +1348,13 @@ async function startServer() {
   
   // Socket.IO connection handling
   io.on('connection', (socket) => {
+    socket.join('user:' + socket.user.id);
+    const checkSession = setInterval(() => {
+      verifiedSession(socket.handshake.auth.token).catch(() => socket.disconnect(true));
+    }, 15000);
+    checkSession.unref();
+    socket.once('disconnect', () => clearInterval(checkSession));
+    verifiedSession(socket.handshake.auth.token).catch(() => socket.disconnect(true));
     console.log(`User connected: ${socket.user.username} (${socket.user.role})`);
     
     socket.on('disconnect', () => {

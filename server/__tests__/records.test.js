@@ -21,12 +21,7 @@ describe('Records API', () => {
     await new Promise(resolve => setTimeout(resolve, 500));
 
     // Login to get auth token
-    const loginResponse = await request(app)
-      .post('/auth/login')
-      .send({
-        username: 'admin',
-        password: 'admin123'
-      });
+    const loginResponse = await require('./loginMc')(app);
     
     authToken = loginResponse.body.token;
   });

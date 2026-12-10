@@ -103,6 +103,12 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       reconnectionAttempts: 5,
     });
 
+    socket.on('disconnect', reason => {
+      if (reason==='io server disconnect') window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
+    });
+    socket.on('connect_error', error => {
+      if (error.message==='Invalid token') window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
+    });
     socket.on('record_created', (newRecord) => {
       if (newRecord._actionBy === currentUser?.username) return;
       setRecords((prev) => {

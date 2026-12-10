@@ -1,293 +1,176 @@
-/**
- * Users API Tests
- * Tests user management operations (admin only)
- */
-
 const request = require('supertest');
+const { db } = require('../lib/db');
+const loginMc = require('./loginMc');
 
-describe('Users API', () => {
-  let app;
-  let server;
-  let adminToken;
-  let testUserId;
-
+describe('account management', () => {
+  let app, server, mc;
+  const password = 'A long private test password';
+  const post = (url, body, token) => {
+    const req = request(app).post(url);
+    if (token) req.set('Authorization', 'Bearer ' + token);
+    return req.send(body);
+  };
   beforeAll(async () => {
-    const appModule = require('../index');
-    app = appModule.app;
-    
-    // Initialize server and database
-    server = await appModule.startServer();
-    
-    await new Promise(resolve => setTimeout(resolve, 500));
-
-    // Login as admin
-    const loginResponse = await request(app)
-      .post('/auth/login')
-      .send({
-        username: 'admin',
-        password: 'admin123'
-      });
-    
-    adminToken = loginResponse.body.token;
+    process.env.LOGIN_RATE_LIMIT = '150';
+    const service = require('../index');
+    app = service.app;
+    server = await service.startServer();
+    mc = (await loginMc(app)).body.token;
+    expect(mc).toBeTruthy();
   });
-
   afterAll(async () => {
-    if (server) await new Promise(resolve => server.close(resolve));
+    if (server) await new Promise((r) => server.close(r));
   });
-
-  describe('POST /users', () => {
-    test('should create a new user', async () => {
-      const newUser = {
-        username: 'testuser',
-        password: 'test123',
-        role: 'user',
-        section: 'IT'
-      };
-
-      const response = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send(newUser);
-
-      expect(response.status).toBe(201);
-      expect(response.body.id).toBeDefined();
-      expect(response.body.username).toBe(newUser.username);
-      expect(response.body.role).toBe(newUser.role);
-      expect(response.body.password).toBeUndefined(); // Password should not be returned
-      
-      testUserId = response.body.id;
-    });
-
-    test('should reject duplicate username', async () => {
-      const response = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'testuser', // Already exists
-          password: 'password',
-          role: 'user'
-        });
-
-      expect(response.status).toBe(400);
-      expect(response.body.error).toMatch(/already exists/i);
-    });
-
-    test('should reject user creation without authentication', async () => {
-      const response = await request(app)
-        .post('/users')
-        .send({
-          username: 'noauth',
-          password: 'test123',
-          role: 'user'
-        });
-
-      expect(response.status).toBe(401);
-    });
-
-    test('should reject user with missing required fields', async () => {
-      const response = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'incomplete'
-          // Missing password and role
-        });
-
-      expect(response.status).toBe(400);
-    });
-
-    test('should hash password before storing', async () => {
-      const newUser = {
-        username: 'hashtest',
-        password: 'plaintext123',
-        role: 'user'
-      };
-
-      const response = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send(newUser);
-
-      expect(response.status).toBe(201);
-      
-      // Try to login with the password
-      const loginResponse = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'hashtest',
-          password: 'plaintext123'
-        });
-
-      expect(loginResponse.status).toBe(200);
-      expect(loginResponse.body.token).toBeDefined();
-    });
+  test.each(['MC', 'SECTION', 'VIEWER'])(
+    'MC creates a pending %s account and can reissue its invitation',
+    async (role) => {
+      const username = 'new-' + role;
+      const invite = await post('/users', { username, role, section: 'INVES' }, mc);
+      expect(invite.status).toBe(201);
+      expect(invite.body.user).toMatchObject({ role, username, pending: 1 });
+      expect(invite.body.user.password).toBeUndefined();
+      expect((await post('/users', { username, role, section: 'INVES' }, mc)).status).toBe(409);
+      const fields = { username, password, code: invite.body.code };
+      expect((await post('/auth/login', fields)).status).toBe(401);
+      const replacement = await post('/users/' + invite.body.user.id + '/code', {}, mc);
+      expect((await post('/auth/activate', fields)).status).toBe(400);
+      fields.code = replacement.body.code;
+      if (role === 'MC') {
+        const result = await post('/auth/activate', fields);
+        expect(result.body.options.challenge).toBeTruthy();
+        expect(result.body.token).toBeUndefined();
+        expect((await db.getUserById(invite.body.user.id)).pending).toBe(1);
+        return;
+      }
+      const results = await Promise.all([
+        post('/auth/activate', fields),
+        post('/auth/activate', fields),
+      ]);
+      expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+      const stored = await db.getUserById(invite.body.user.id);
+      expect(await require('bcryptjs').compare(password, stored.password)).toBe(true);
+      const token = (await post('/auth/login', fields)).body.token;
+      expect(token).toBeTruthy();
+      expect((await post('/users', { username: 'other', role: 'MC' }, token)).status).toBe(403);
+      const reset = await post('/users/' + stored.id + '/code', {}, mc);
+      expect(
+        (await post('/auth/change-password', { currentPassword: 'incorrect', password }, token))
+          .status,
+      ).toBe(403);
+      expect(
+        (
+          await post(
+            '/auth/change-password',
+            { currentPassword: password, password: password + '2' },
+            token,
+          )
+        ).status,
+      ).toBe(200);
+      expect((await post('/auth/refresh', {}, token)).status).toBe(401);
+      expect((await post('/auth/reset', { ...fields, code: reset.body.code })).status).toBe(400);
+      const next = await post('/users/' + stored.id + '/code', {}, mc);
+      expect((await post('/auth/reset', { ...fields, code: next.body.code })).status).toBe(200);
+      expect((await post('/auth/reset', { ...fields, code: next.body.code })).status).toBe(400);
+    },
+  );
+  test('rejects administrative password assignment and unapproved MC recovery', async () => {
+    const u = await db.getUserByUsername('admin');
+    expect((await post('/users', { username: 'x', role: 'MC', password }, mc)).status).toBe(400);
+    expect(
+      (
+        await request(app)
+          .put('/users/' + u.id)
+          .set('Authorization', 'Bearer ' + mc)
+          .send({ password })
+      ).status,
+    ).toBe(400);
+    expect((await post('/users/' + u.id + '/code', {}, mc)).status).toBe(403);
+    expect((await post('/users', { role: 'MC', username: 'x' })).status).toBe(401);
   });
-
-  describe('GET /users', () => {
-    test('should get all users', async () => {
-      const response = await request(app)
-        .get('/users')
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
-      expect(response.body.length).toBeGreaterThan(0);
-      
-      // Passwords should not be included
-      response.body.forEach(user => {
-        expect(user.password).toBeUndefined();
-      });
-    });
-
-    test('should filter active users only', async () => {
-      const response = await request(app)
-        .get('/users?isActive=true')
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(response.status).toBe(200);
-      response.body.forEach(user => {
-        expect(user.isActive).toBe(true);
-      });
-    });
+  test('expired invitations and recovery codes cannot be redeemed', async () => {
+    const inv = await post('/users', { username: 'expired', role: 'VIEWER' }, mc);
+    await db.securityTransaction((q) =>
+      q('UPDATE account_codes SET expires=? WHERE user_id=?', [
+        new Date(0).toISOString(),
+        inv.body.user.id,
+      ]),
+    );
+    expect(
+      (await post('/auth/activate', { username: 'expired', code: inv.body.code, password })).status,
+    ).toBe(400);
   });
-
-  describe('GET /users/:id', () => {
-    test('should get a specific user by id', async () => {
-      const response = await request(app)
-        .get(`/users/${testUserId}`)
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(response.status).toBe(200);
-      expect(response.body.id).toBe(testUserId);
-      expect(response.body.password).toBeUndefined();
+  test('lost-key recovery requires distinct operators and prevents reuse', async () => {
+    const { performAction } = require('../scripts/account-officer');
+    const u = await db.getUserByUsername('NUP Tala');
+    await performAction('request', u.username, 'case-01', 'officer A');
+    await expect(performAction('approve', u.username, 'case-01', 'officer A')).rejects.toThrow(
+      'Independent',
+    );
+    await expect(performAction('approve', u.username, 'wrong-case', 'officer B')).rejects.toThrow(
+      'Independent',
+    );
+    const ticket = await performAction('approve', u.username, 'case-01', 'officer B');
+    expect(ticket.code).toBeTruthy();
+    expect((await db.getUserById(u.id)).session_version).toBeGreaterThan(u.session_version);
+    await expect(performAction('approve', u.username, 'case-01', 'officer B')).rejects.toThrow(
+      'Independent',
+    );
+    const start = await post('/auth/recover-mc', {
+      username: u.username,
+      code: ticket.code,
+      password,
     });
-
-    test('should return 404 for non-existent user', async () => {
-      const response = await request(app)
-        .get('/users/999999')
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(response.status).toBe(404);
-    });
+    expect(start.body.enroll).toBe(true);
+    expect(start.body.token).toBeUndefined();
   });
-
-  describe('PUT /users/:id', () => {
-    test('should update user information', async () => {
-      const updates = {
-        section: 'Finance',
-        role: 'user'
-      };
-
-      const response = await request(app)
-        .put(`/users/${testUserId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send(updates);
-
-      expect(response.status).toBe(200);
-      expect(response.body.section).toBe(updates.section);
-    });
-
-    test('should update user password', async () => {
-      const newPassword = 'newpassword123';
-      
-      const response = await request(app)
-        .put(`/users/${testUserId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ password: newPassword });
-
-      expect(response.status).toBe(200);
-
-      // Verify new password works
-      const loginResponse = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'testuser',
-          password: newPassword
-        });
-
-      expect(loginResponse.status).toBe(200);
-    });
-
-    test('should toggle user active status', async () => {
-      const response = await request(app)
-        .put(`/users/${testUserId}`)
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ isActive: false });
-
-      expect(response.status).toBe(200);
-      expect(response.body.isActive).toBe(false);
-    });
-
-    test('should return 404 when updating non-existent user', async () => {
-      const response = await request(app)
-        .put('/users/999999')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({ section: 'HR' });
-
-      expect(response.status).toBe(404);
-    });
+  test('promotion invalidates existing sessions until MC enrollment', async () => {
+    const login = await post('/auth/login', { username: 'new-VIEWER', password });
+    const u = await db.getUserByUsername('new-VIEWER');
+    const update = await request(app)
+      .put('/users/' + u.id)
+      .set('Authorization', 'Bearer ' + mc)
+      .send({ role: 'MC' });
+    expect(update.body.user.pending).toBe(1);
+    expect((await post('/auth/refresh', {}, login.body.token)).status).toBe(401);
+    expect((await post('/auth/login', { username: u.username, password })).status).toBe(401);
   });
-
-  describe('DELETE /users/:id', () => {
-    test('should delete a user', async () => {
-      // Create a user to delete
-      const createResponse = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'todelete',
-          password: 'test123',
-          role: 'user'
-        });
-
-      const userId = createResponse.body.id;
-
-      const deleteResponse = await request(app)
-        .delete(`/users/${userId}`)
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(deleteResponse.status).toBe(200);
-
-      // Verify user is deleted
-      const getResponse = await request(app)
-        .get(`/users/${userId}`)
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(getResponse.status).toBe(404);
-    });
-
-    test('should return 404 when deleting non-existent user', async () => {
-      const response = await request(app)
-        .delete('/users/999999')
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      expect(response.status).toBe(404);
-    });
-
-    test('should not allow deleted user to login', async () => {
-      // Create and delete a user
-      const createResponse = await request(app)
-        .post('/users')
-        .set('Authorization', `Bearer ${adminToken}`)
-        .send({
-          username: 'deletedlogin',
-          password: 'test123',
-          role: 'user'
-        });
-
-      await request(app)
-        .delete(`/users/${createResponse.body.id}`)
-        .set('Authorization', `Bearer ${adminToken}`);
-
-      // Try to login
-      const loginResponse = await request(app)
-        .post('/auth/login')
-        .send({
-          username: 'deletedlogin',
-          password: 'test123'
-        });
-
-      expect(loginResponse.status).toBe(401);
-    });
+  test('disabled accounts cannot redeem codes and deleted accounts disappear from management', async () => {
+    const inv = await post('/users', { username: 'disable-me', role: 'VIEWER' }, mc);
+    const url = '/users/' + inv.body.user.id;
+    expect(
+      (
+        await request(app)
+          .put(url)
+          .set('Authorization', 'Bearer ' + mc)
+          .send({ isActive: false })
+      ).status,
+    ).toBe(200);
+    expect(
+      (await post('/auth/activate', { username: 'disable-me', code: inv.body.code, password }))
+        .status,
+    ).toBe(400);
+    expect((await post(url + '/code', {}, mc)).status).toBe(400);
+    expect(
+      (
+        await request(app)
+          .delete(url)
+          .set('Authorization', 'Bearer ' + mc)
+      ).status,
+    ).toBe(200);
+    const list = await request(app)
+      .get('/users')
+      .set('Authorization', 'Bearer ' + mc);
+    expect(list.body.users.some((u) => u.username === 'disable-me')).toBe(false);
+    list.body.users.forEach((u) => expect(u.password).toBeUndefined());
+  });
+  test('production retires shipped credentials on disabled accounts without enabling them', async () => {
+    const user = await db.getUserByUsername('NUP Joyce');
+    await db.updateUser(user.id, {isActive:false});
+    await require('../lib/seedUsers').retireDefaultPasswords();
+    const migrated=await db.getUserById(user.id);
+    expect(migrated.pending).toBe(1);
+    expect(Boolean(migrated.isActive)).toBe(false);
+    expect(migrated.password).toBe('!');
+    expect(migrated.session_version).toBeGreaterThan(user.session_version);
   });
 });

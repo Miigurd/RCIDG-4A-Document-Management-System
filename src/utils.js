@@ -73,6 +73,7 @@ export function makeApiFetch(authToken) {
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
     const data = await response.json().catch(() => ({}));
+    if (authToken && response.status === 401) window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
     if (!response.ok) throw new Error(data.error || 'Request failed');
     return data;
   };
