@@ -41,7 +41,7 @@ function matchesSearch(row, search) {
     // Plain token — search across all relevant fields
     const hay = [
       row.mcCtrlNo, row.sectionCtrlNo, row.section,
-      row.subjectText, row.fromValue, row.receivedBy,
+      row.subjectText, row.fromValue, row.receivedBy, row.referredTo, row.dateReferred,
       row.concernedUnits, row.actionTaken, row.status,
       row.remarks, row.dateSent, row.targetDate,
     ].filter(Boolean).join(' ').toLowerCase();

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { SECTIONS, SECTION_LABELS, RECEIVED_BY, getFromOptions } from '../constants';
+import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, getFromOptions } from '../constants';
 import { getRecordFileHref } from '../utils';
 
 export default function EditModal({
@@ -37,7 +37,7 @@ export default function EditModal({
     if (!editBaseline) return false;
     const norm = (v) => (v == null ? '' : String(v));
     const fields = ['section', 'dateReceived', 'subjectText', 'fromValue', 'fromCustom',
-      'targetDate', 'targetDateMode', 'receivedBy', 'receivedByCustom',
+      'targetDate', 'targetDateMode', 'receivedBy', 'receivedByCustom', 'referredTo', 'dateReferred', 'dateReferredMode',
       'actionTaken', 'actionTakenCustom', 'concernedUnits', 'concernedUnitsCustom',
       'dateSent', 'dateSentMode', 'subjectFileUrl'];
     return (
@@ -241,6 +241,38 @@ export default function EditModal({
         <div className="form-section">
           <div className="form-section__title">Disposition</div>
           <div className="modal__grid">
+            <label>
+              Referred to
+              <select
+                value={editForm.referredTo || ''}
+                onChange={(e) => handleEditFieldChange('referredTo', e.target.value)}
+              >
+                <option value="">Select a unit</option>
+                {REFERRAL_OPTIONS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
+              </select>
+            </label>
+            <label>
+              Date Referred Mode
+              <select
+                value={editForm.dateReferredMode}
+                onChange={(e) => {
+                  handleEditFieldChange('dateReferredMode', e.target.value);
+                  handleEditFieldChange('dateReferred', '');
+                }}
+              >
+                <option value="DATE">Date Picker</option>
+                <option value="TEXT">User Input</option>
+              </select>
+            </label>
+            <label>
+              Date Referred
+              <input
+                type={editForm.dateReferredMode === 'TEXT' ? 'text' : 'date'}
+                placeholder={editForm.dateReferredMode === 'TEXT' ? 'Enter date referred' : undefined}
+                value={editForm.dateReferred || ''}
+                onChange={(e) => handleEditFieldChange('dateReferred', e.target.value)}
+              />
+            </label>
             <label>
               Action Taken
               <select

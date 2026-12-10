@@ -11,6 +11,8 @@ const DEFAULT_COL_WIDTHS = [
   80,  // From
   105, // Target
   125, // Rcvd By
+  125, // Referred to
+  110, // Date Referred
   110, // Action
   150, // Remarks
   130, // Units
@@ -28,6 +30,9 @@ function safeLoadStoredWidths() {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
+    if (parsed.length === DEFAULT_COL_WIDTHS.length - 2) {
+      parsed.splice(8, 0, ...DEFAULT_COL_WIDTHS.slice(8, 10));
+    }
     if (parsed.length !== DEFAULT_COL_WIDTHS.length) return null;
     const widths = parsed.map((n, i) => {
       const value = Number(n);
@@ -290,6 +295,8 @@ export function RecordRow({
       <div className="table__cell">{row.fromValue}</div>
       <div className="table__cell">{toDisplayDate(row.targetDate) || row.targetDate}</div>
       <div className="table__cell">{row.receivedBy}</div>
+      <div className="table__cell">{row.referredTo}</div>
+      <div className="table__cell">{toDisplayDate(row.dateReferred)}</div>
       <div className="table__cell"><ActionBadge action={row.actionTaken} /></div>
       <div className="table__cell">{row.remarksText || row.remarks || ''}</div>
       <div className="table__cell">{row.concernedUnits}</div>
