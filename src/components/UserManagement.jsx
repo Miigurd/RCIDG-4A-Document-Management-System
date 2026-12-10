@@ -208,7 +208,7 @@ export default function UserManagement({
               {formError && <div className="form-panel__error">{formError}</div>}
 
               <div className="modal__grid">
-                <label>
+                <label className="user-management__credential">
                   Username
                   <input
                     type="text"
@@ -219,11 +219,13 @@ export default function UserManagement({
                   />
                 </label>
 
-                <label>
-                  Password
-                  {modal.mode === 'edit' && (
-                    <span className="user-management__hint"> (blank = keep current)</span>
-                  )}
+                <label className="user-management__credential">
+                  <span>
+                    Password
+                    {modal.mode === 'edit' && (
+                      <span className="user-management__hint"> (blank = keep current)</span>
+                    )}
+                  </span>
                   <input
                     type="password"
                     value={form.password}
@@ -251,9 +253,21 @@ export default function UserManagement({
                   </select>
                 </label>
 
+                {modal.mode === 'edit' && (
+                  <label className="user-management__checkbox-label">
+                    <input
+                      type="checkbox"
+                      checked={form.isActive}
+                      onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
+                      disabled={modal.user?.username === currentUser?.username}
+                    />
+                    Active account
+                  </label>
+                )}
+
                 {form.role === 'SECTION' && form.role !== 'VIEWER' && (
-                  <label>
-                    Section(s)
+                  <fieldset className={`user-management__sections${modal.mode === 'edit' ? ' modal__span' : ''}`}>
+                    <legend>Section(s)</legend>
                     <div className="user-management__section-checks">
                       {SECTIONS.map((s) => (
                         <label key={s} className="user-management__section-check-label">
@@ -267,27 +281,15 @@ export default function UserManagement({
                               if (next.length > 0) setForm((f) => ({ ...f, sections: next }));
                             }}
                           />
-                          {SECTION_LABELS[s]}
+                          <span>{SECTION_LABELS[s]}</span>
                         </label>
                       ))}
                     </div>
-                  </label>
-                )}
-
-                {modal.mode === 'edit' && (
-                  <label className="user-management__checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={form.isActive}
-                      onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
-                      disabled={modal.user?.username === currentUser?.username}
-                    />
-                    Active account
-                  </label>
+                  </fieldset>
                 )}
               </div>
 
-              <div className="modal__actions modal__actions--spread">
+              <div className={`modal__actions modal__actions--spread${modal.mode === 'edit' ? ' user-management__edit-actions' : ''}`}>
                 <div />
                 <div className="modal__actions">
                   <button type="button" className="secondary" onClick={closeModal}>
