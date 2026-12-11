@@ -10,6 +10,14 @@ describe('Records API', () => {
   let server;
   let authToken;
   let testRecordId;
+  let otherRecordId;
+  let sectionToken;
+  const fixture = { section: 'INVES', dateReceived: '2026-02-18', subjectText: 'Fixture lookup', actionTaken: 'REVIEW' };
+  async function createRecord(fields) {
+    const response = await request(app).post('/records').set('Authorization', 'Bearer ' + authToken).send(fields).expect(200);
+    expect(response.body.id).toBeDefined();
+    return response.body.id;
+  }
 
   beforeAll(async () => {
     const appModule = require('../index');
@@ -21,14 +29,14 @@ describe('Records API', () => {
     await new Promise(resolve => setTimeout(resolve, 500));
 
     // Login to get auth token
-    const loginResponse = await request(app)
-      .post('/auth/login')
-      .send({
-        username: 'admin',
-        password: 'admin123'
-      });
+    const loginResponse = await require('./loginMc')(app);
     
     authToken = loginResponse.body.token;
+    testRecordId = await createRecord(fixture);
+    otherRecordId = await createRecord({ section: 'OPN', dateReceived: '2025-11-01', subjectText: 'Earlier record', actionTaken: 'FILED' });
+    const sectionLogin = await require('./loginMc').login(app, 'NUP Tala - INVES', 'password');
+    expect(sectionLogin.status).toBe(200);
+    sectionToken = sectionLogin.body.token;
   });
 
   afterAll(async () => {
@@ -42,7 +50,6 @@ describe('Records API', () => {
         dateReceived: '2026-02-18',
         subjectText: 'Employee Request',
         fromValue: 'IND',
-        targetDate: '2026-03-01',
         receivedBy: 'NUP Tala',
         actionTaken: 'DRAFTED',
         concernedUnits: 'IND'
@@ -59,7 +66,7 @@ describe('Records API', () => {
       expect(response.body.section).toBe(newRecord.section);
       expect(response.body.status).toBe('Pending');
       
-      testRecordId = response.body.id;
+
     });
 
     test('should reject record creation without authentication', async () => {
@@ -112,19 +119,20 @@ describe('Records API', () => {
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
-      expect(response.body.length).toBeGreaterThan(0);
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.length).toBeGreaterThan(0);
     });
 
     test('should filter records by section', async () => {
       const response = await request(app)
-        .get('/records?section=HR')
+        .get('/records?section=OPN')
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
-      response.body.forEach(record => {
-        expect(record.section).toBe('HR');
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.map(row => row.id)).toEqual([otherRecordId]);
+      response.body.records.forEach(record => {
+        expect(record.section).toBe('OPN');
       });
     });
 
@@ -134,26 +142,38 @@ describe('Records API', () => {
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.map(row => row.id)).toContain(testRecordId);
+      expect(response.body.records.map(row => row.id)).not.toContain(otherRecordId);
     });
 
     test('should filter records by action taken', async () => {
       const response = await request(app)
-        .get('/records?actionTaken=Pending')
+        .get('/records?actionTaken=REVIEW')
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.map(row => row.id)).toEqual([testRecordId]);
     });
 
     test('should search records by query string', async () => {
       const response = await request(app)
-        .get('/records?search=Test')
+        .get('/records?search=fixture')
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(Array.isArray(response.body)).toBe(true);
+      expect(Array.isArray(response.body.records)).toBe(true);
+      expect(response.body.records.map(row => row.id)).toEqual([testRecordId]);
     });
+  });
+
+  test('section statistics and lists exclude records from other sections', async () => {
+    const stats = await request(app).get('/records/stats').set('Authorization', 'Bearer ' + sectionToken).expect(200);
+    expect(Object.keys(stats.body.bySection)).toEqual(['INVES']);
+    expect(stats.body.totalRecords).toBe(stats.body.bySection.INVES);
+    const list = await request(app).get('/records?section=OPN').set('Authorization', 'Bearer ' + sectionToken).expect(200);
+    expect(list.body.records).toEqual([]);
   });
 
   describe('GET /records/:id', () => {
@@ -179,7 +199,7 @@ describe('Records API', () => {
     test('should update a record', async () => {
       const updates = {
         actionTaken: 'Completed',
-        remarks: 'Updated remarks'
+        remarksCustom: true, remarksCustomText: 'Updated remarks'
       };
 
       const response = await request(app)
@@ -189,7 +209,7 @@ describe('Records API', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.actionTaken).toBe(updates.actionTaken);
-      expect(response.body.remarks).toBe(updates.remarks);
+      expect(response.body.remarks).toBe(updates.remarksCustomText);
     });
 
     test('should return 404 when updating non-existent record', async () => {
@@ -206,14 +226,17 @@ describe('Records API', () => {
         .get(`/records/${testRecordId}`)
         .set('Authorization', `Bearer ${authToken}`);
       
-      const originalControlNumber = getResponse.body.controlNumber;
+      expect(getResponse.status).toBe(200);
+      expect(getResponse.body.mcCtrlNo).toBeTruthy();
+      const originalControlNumber = getResponse.body.mcCtrlNo;
 
       const updateResponse = await request(app)
         .put(`/records/${testRecordId}`)
         .set('Authorization', `Bearer ${authToken}`)
         .send({ remarks: 'Changed remarks' });
 
-      expect(updateResponse.body.controlNumber).toBe(originalControlNumber);
+      expect(updateResponse.status).toBe(200);
+      expect(updateResponse.body.mcCtrlNo).toBe(originalControlNumber);
     });
   });
 
@@ -257,10 +280,10 @@ describe('Records API', () => {
     });
   });
 
-  describe('GET /records/export/excel', () => {
+  describe('POST /export', () => {
     test('should export records to Excel', async () => {
       const response = await request(app)
-        .get('/records/export/excel')
+        .post('/export').send({})
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
@@ -270,10 +293,22 @@ describe('Records API', () => {
 
     test('should export filtered records', async () => {
       const response = await request(app)
-        .get('/records/export/excel?section=HR')
+        .post('/export').send({ section: 'OPN' })
+        .buffer(true).parse((res, done) => {
+          const chunks = [];
+          res.on('data', chunk => chunks.push(chunk));
+          res.on('end', () => done(null, Buffer.concat(chunks)));
+          res.on('error', done);
+        })
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
+      const workbook = new (require('exceljs').Workbook)();
+      await workbook.xlsx.load(response.body);
+      const sheet = workbook.getWorksheet('Records');
+      expect(sheet.actualRowCount).toBe(2);
+      expect(sheet.getCell('C2').value).toBe('OPN');
+      expect(sheet.getCell('E2').value).toBe('Earlier record');
     });
   });
 
@@ -285,8 +320,8 @@ describe('Records API', () => {
 
       expect(response.status).toBe(200);
       expect(response.body.totalRecords).toBeDefined();
-      expect(response.body.bySection).toBeDefined();
-      expect(response.body.byActionTaken).toBeDefined();
+      expect(response.body.bySection.OPN).toBe(1);
+      expect(response.body.byActionTaken.FILED).toBe(1);
     });
 
     test('should filter statistics by date range', async () => {
@@ -295,7 +330,8 @@ describe('Records API', () => {
         .set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
-      expect(typeof response.body.totalRecords).toBe('number');
+      expect(response.body.totalRecords).toBeGreaterThan(0);
+      expect(response.body.bySection.OPN).toBeUndefined();
     });
   });
 });

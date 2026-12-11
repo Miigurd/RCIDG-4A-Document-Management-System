@@ -22,9 +22,7 @@ describe('DMS Working API Tests', () => {
     await new Promise(resolve => setTimeout(resolve, 1000));
 
     // Login to get token
-    const loginResponse = await request(app)
-      .post('/auth/login')
-      .send({ username: 'admin', password: 'admin123' });
+    const loginResponse = await require('./loginMc')(app);
     
     authToken = loginResponse.body.token;
   });
@@ -35,9 +33,8 @@ describe('DMS Working API Tests', () => {
 
   describe('AUTHENTICATION', () => {
     test('POST /auth/login - should login successfully', async () => {
-      const response = await request(app)
-        .post('/auth/login')
-        .send({ username: 'admin', password: 'admin123' });
+      const response = await require('./loginMc')(app);
+      authToken = response.body.token;
 
       expect(response.status).toBe(200);
       expect(response.body.token).toBeDefined();
@@ -82,7 +79,7 @@ describe('DMS Working API Tests', () => {
 
     test('GET /users/list - should return user list', async () => {
       const response = await request(app)
-        .get('/users/list');
+        .get('/users/list').set('Authorization', `Bearer ${authToken}`);
 
       expect(response.status).toBe(200);
       expect(response.body.users).toBeDefined();

@@ -3,7 +3,7 @@ import './App.css';
 
 import { SECTION_LABELS, MC_NAV_ITEMS, VIEWER_NAV_ITEMS, DEFAULT_FROM, RECEIVED_BY, parseSections } from './constants';
 import { useToast } from './hooks/useToast';
-import { useAuth } from './hooks/useAuth';
+import { useAuth, tabSession } from './hooks/useAuth';
 import { useRecords } from './hooks/useRecords';
 import { useFilters } from './hooks/useFilters';
 import { useActivityLog } from './hooks/useActivityLog';
@@ -21,36 +21,24 @@ import ToastContainer from './components/ToastContainer';
 import UserManagement from './components/UserManagement';
 import ExportSignatoriesModal from './components/ExportSignatoriesModal';
 
+const PASSWORD_SAVED_NOTICE = 'Password saved. Sign in with your new password.';
+const ACCOUNT_COMPLETION_NOTICES = {
+  reset: PASSWORD_SAVED_NOTICE,
+  activate: 'Account activated. Sign in with your new password and authenticator.',
+  'replace-authenticator': 'Authenticator updated. Sign in with a code from your new authenticator.',
+};
+
 function App() {
-  const [view, setView] = useState(() => {
-    // Restore session: if a non-expired token is already in localStorage, skip login screen
-    try {
-      const token = localStorage.getItem('dms_auth_token');
-      if (!token) return 'login';
-      const payload = JSON.parse(atob(token.split('.')[1]));
-      if (payload.exp && payload.exp * 1000 < Date.now()) return 'login';
-      return 'dashboard';
-    } catch {
-      return 'login';
-    }
-  });
+  const [view, setView] = useState(() => tabSession.token ? 'dashboard' : 'login');
   const [activeSection, setActiveSection] = useState(() => {
-    try {
-      const raw = localStorage.getItem('dms_auth_user');
-      if (!raw) return 'MC Master List';
-      const user = JSON.parse(raw);
-      if (user.role === 'SECTION' && user.section) {
-        const sections = parseSections(user.section);
-        return SECTION_LABELS[sections[0]] || 'MC Master List';
-      }
-      return 'MC Master List';
-    } catch {
-      return 'MC Master List';
-    }
+    const user = tabSession.user;
+    const section = user?.role === 'SECTION' && parseSections(user.section)[0];
+    return SECTION_LABELS[section] || 'MC Master List';
   });
   const [isTableExpanded, setIsTableExpanded] = useState(false);
   const [isSignatoriesModalOpen, setIsSignatoriesModalOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [signInNotice, setSignInNotice] = useState('');
   const sessionRestoredRef = useRef(false);
 
   // ── Hooks ──────────────────────────────────────────────────────────────────
@@ -59,11 +47,12 @@ function App() {
   const {
     authToken,
     username, setUsername,
-    loginPassword, setLoginPassword,
-    apiError,
+    loginPassword, setLoginPassword, totpCode, setTotpCode,
+    apiError, setApiError,
     isLoading,
     currentUser,
     isMc,
+    startLogin,
     login,
     logout,
   } = useAuth();
@@ -128,7 +117,7 @@ function App() {
     return labels.length ? [...labels, 'Activity Log'] : [];
   }, [isMc, isViewer, currentUser]);
 
-  // Apply form defaults once when a SECTION user session is restored from localStorage
+  // Apply form defaults once when a SECTION user session is already present in this tab
   useEffect(() => {
     if (sessionRestoredRef.current) return;
     sessionRestoredRef.current = true;
@@ -147,26 +136,43 @@ function App() {
   }, [currentUser]);
 
   // ── Auth handlers ──────────────────────────────────────────────────────────
-  const handleLogin = () =>
-    login((token, user, sectionDefaults) => {
-      setView('dashboard');
-      if (sectionDefaults?.activeSection) {
-        setActiveSection(sectionDefaults.activeSection);
-        setRecordForm((prev) => ({
-          ...prev,
-          section: sectionDefaults.section,
-          fromValue: sectionDefaults.fromValue,
-          concernedUnits: sectionDefaults.concernedUnits,
-          receivedBy: sectionDefaults.receivedBy,
-        }));
-      }
-    });
+  const onSignedIn = (token, user, sectionDefaults) => {
+    setSignInNotice('');
+    setView('dashboard');
+    if (sectionDefaults?.activeSection) {
+      setActiveSection(sectionDefaults.activeSection);
+      setRecordForm((prev) => ({
+        ...prev,
+        section: sectionDefaults.section,
+        fromValue: sectionDefaults.fromValue,
+        concernedUnits: sectionDefaults.concernedUnits,
+        receivedBy: sectionDefaults.receivedBy,
+      }));
+    }
+  };
 
   const handleLogout = () => {
     logout();
     setView('login');
     setActiveSection('MC Master List');
   };
+
+  const handlePasswordChanged = () => {
+    setSignInNotice(PASSWORD_SAVED_NOTICE);
+    handleLogout();
+  };
+
+  useEffect(() => {
+    const expire = (event) => {
+      if (event.detail === authToken && authToken) {
+        logout();
+        setView('login');
+        setActiveSection('MC Master List');
+      }
+    };
+    window.addEventListener('dms-session-expired', expire);
+    return () => window.removeEventListener('dms-session-expired', expire);
+  }, [authToken, logout]);
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -177,9 +183,19 @@ function App() {
           setUsername={setUsername}
           loginPassword={loginPassword}
           setLoginPassword={setLoginPassword}
-          handleLogin={handleLogin}
+          totpCode={totpCode}
+          setTotpCode={setTotpCode}
+          startLogin={() => startLogin(onSignedIn)}
+          handleLogin={(challenge) => login(challenge, onSignedIn)}
           isLoading={isLoading}
+          signInNotice={signInNotice}
+          onRecoveryCodeSaved={(mode, authenticatorEnabled) => setSignInNotice(
+            mode === 'activate' && !authenticatorEnabled
+              ? 'Account activated. Sign in with your new password.'
+              : ACCOUNT_COMPLETION_NOTICES[mode],
+          )}
           apiError={apiError}
+          setApiError={setApiError}
         />
       ) : (
         <section className="dashboard" aria-label="Dashboard">
@@ -189,7 +205,15 @@ function App() {
             setActiveSection={setActiveSection}
             isMc={isMc}
             currentUser={currentUser}
+            authToken={authToken}
             handleLogout={handleLogout}
+            onPasswordChanged={handlePasswordChanged}
+            onAuthenticatorChanged={(enabled) => {
+              setSignInNotice(enabled
+                ? 'Authenticator turned on. Sign in with a fresh authenticator code.'
+                : 'Authenticator turned off. Sign in with your password.');
+              handleLogout();
+            }}
           />
 
           <main className="content">
@@ -227,7 +251,7 @@ function App() {
 
             <div className="content__body">
               {activeSection === 'User Management' ? (
-                <UserManagement
+                <UserManagement authToken={authToken}
                   users={users}
                   isLoading={usersLoading}
                   loadUsers={loadUsers}

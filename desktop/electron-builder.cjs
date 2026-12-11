@@ -54,6 +54,7 @@ module.exports = {
         "**/*",
         "!__tests__/**",
         "!scripts/**",
+        "!tls/**",
         "!package-lock.json",
         "!.env.example"
       ]

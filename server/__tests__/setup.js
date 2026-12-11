@@ -19,6 +19,7 @@ afterAll(async () => {
 // Set test environment variables
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'test-jwt-secret-key-for-testing-only';
+process.env.DMS_TOTP_KEY = require('node:crypto').randomBytes(32).toString('base64');
 process.env.PORT = '0';
 process.env.DB_MODE = 'sqlite';
 process.env.ALLOWED_ORIGINS = 'http://localhost:3000';

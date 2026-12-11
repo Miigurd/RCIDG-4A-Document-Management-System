@@ -20,18 +20,18 @@ export function useUsers({ authToken, showToast }) {
   }, [authToken, showToast]);
 
   const createUser = useCallback(
-    async ({ username, password, role, section }) => {
+    async ({ username, role, section }) => {
       const apiFetch = makeApiFetch(authToken);
       const data = await apiFetch('/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, role, section }),
+        body: JSON.stringify({ username, role, section }),
       });
       setUsers((prev) =>
         [...prev, data.user].sort((a, b) => a.username.localeCompare(b.username))
       );
       showToast('success', 'User Created', `${username} has been created`);
-      return data.user;
+      return data;
     },
     [authToken, showToast]
   );

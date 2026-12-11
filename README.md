@@ -4,9 +4,7 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 ## Run this local copy
 
-Open `scripts/windows/start-dms-production.bat` or run `npm run start:live` from the repository root on Windows. Open the printed Local URL on the server. From another computer, use the Network URL for the adapter it can reach. The port comes from `PORT` in `server/.env` and defaults to 5000.
-
-The Windows launcher displays the browser URL and opens a separate DMS Production server window. Keep the server window open. With both dependency trees installed, the server compiles the frontend on startup. Saving a React, CSS, or public asset change automatically rebuilds the frontend and reloads open pages after a successful compile. Saving server code restarts the API. For a deployment that serves a fixed build, use the build and start commands below.
+Run `npm run start:local` from the development checkout and open the printed `http://localhost:5000` URL. The server binds to `127.0.0.1` and compiles the frontend on startup. Saving frontend files rebuilds the page, and saving server code restarts the API. Set `DMS_DEV_PORT` if you need a different local port. Use separate development data and credentials from the deployed server.
 
 ## Set up a fresh checkout
 
@@ -17,16 +15,76 @@ npm ci
 npm ci --prefix server
 Copy-Item server/.env.example server/.env
 node -p "require('node:crypto').randomBytes(32).toString('hex')"
+node -p "require('node:crypto').randomBytes(32).toString('base64')"
 ```
 
-Set `JWT_SECRET` in `server/.env` to the generated value. Use an existing installation's configuration when restoring its data. The example uses SQLite. To use PostgreSQL, set `DB_MODE=postgres` and the `PG_*` connection settings. Configure `ALLOWED_ORIGINS` for the addresses used by clients.
+Set `JWT_SECRET` to the generated hex value and `DMS_TOTP_KEY` to the generated base64 value in `server/.env`. Keep the authenticator encryption key stable and back it up securely alongside your deployment secrets. Use an existing installation's configuration when restoring its data. The example uses SQLite. To use PostgreSQL, set `DB_MODE=postgres` and the `PG_*` connection settings. Configure `ALLOWED_ORIGINS` for the addresses used by clients.
+
+## ZeroTier-only HTTPS deployment
+
+Authorize the DMS server and client computers on the private ZeroTier network. Assign the server a stable managed IPv4 address. Resolve a private DNS hostname to that managed address using internal DNS or a client hosts entry. Use a certificate whose subject alternative name covers the hostname and whose issuer is trusted by each client. A private CA can issue this certificate with no public domain registration. Install its public trust certificate on the authorized clients through your organization’s approved process. Configure the final hostname before sending production invitations.
+
+On the server, put the certificate chain and private key in the ignored `server/tls` directory and restrict private key access to the service identity. Set the following in `server/.env`, replacing the example hostname and IP with the actual values.
+
+```dotenv
+PORT=5000
+DMS_NETWORK_MODE=zerotier
+DMS_BIND_HOST=172.24.244.10
+DMS_ORIGIN=https://dms.example.test:5000
+DMS_TLS_CERT=./tls/fullchain.pem
+DMS_TLS_KEY=./tls/privkey.pem
+```
+
+On Windows, run the firewall script from an elevated PowerShell on the server, using the same address and port. It scopes the inbound rule to the selected ZeroTier interface and retires the old broad DMS ZeroTier rule. Stop any legacy DMS listener before switching the deployment.
 
 ```powershell
+.\scripts\windows\enable-zerotier-access.ps1 -Address 172.24.244.10 -Port 5000
 npm run build
-npm --prefix server start
+npm run start:zerotier
 ```
 
-For development, start the backend with `npm --prefix server start` and run `npm start` in a second terminal. The development server forwards API requests to port 5000.
+Deployment startup requires a local ZeroTier interface with the configured IP and a matching TLS certificate and key. It serves the frontend and API on that one IP over HTTPS and uses the configured HTTPS origin for browser requests. From an authorized client, check that the hostname loads with a trusted certificate before activating `admin`. Verify the DMS port is unreachable over the office LAN and from an off-network client.
+
+### Browser-trusted certificate for ZeroTier clients
+
+Use a subdomain such as `dms.example.com` under a domain the organization controls. In the DNS resolver used by ZeroTier clients, point that hostname’s A record to the server’s stable ZeroTier IPv4 address. Configure that resolver through ZeroTier Managed DNS and enable managed DNS on authorized clients.
+
+Issue the certificate using ACME DNS-01. The ACME client creates a public TXT record at `_acme-challenge.dms.example.com` to prove domain control. The DMS can remain reachable only over ZeroTier because certificate validation uses DNS. Use an ACME client that supports your DNS provider and configure automatic renewal with credentials restricted to the validation record or a delegated validation zone.
+
+On the server, install the renewed certificate chain and key at the configured PEM paths and restart the DMS so it loads the new certificate. Set `DMS_ORIGIN` to the permanent HTTPS URL before activating production accounts. From a ZeroTier client with a standard browser trust store, check that the hostname resolves to the managed IP, the certificate is accepted, and authenticator-app sign-in works. From a client outside ZeroTier, check that the DMS connection fails.
+
+The development hostname and its temporary CA can stay in use for the pilot. Staff using the permanent URL rely on the browser’s existing public CA trust.
+
+## Account rollout and recovery
+
+Set `NODE_ENV=production` for an operational installation. Before upgrading, back up the database and identify the existing MC accounts. Restrict host access, database credentials and deployment configuration to authorized staff. Set `DMS_ORIGIN` to the exact HTTPS origin employees open, and include that origin in `ALLOWED_ORIGINS`. Local development supports localhost on ports 3000 and 5000. Update `DMS_ORIGIN` if you change the public address.
+
+### Authenticator setup and account recovery
+
+Each account supports one signed-in DMS page at a time. A same-tab refresh can resume the session within 15 seconds. Closing the page releases the account for sign-in, and reopening the app requires signing in again. Restarting the DMS server invalidates sessions from the previous process. If a browser crashes or loses connectivity before it can send the sign-out request, the server releases the session within two minutes of its last heartbeat.
+
+- During activation or reactivation, MC users must enroll an authenticator. Staff can enroll or select **Skip Authenticator Setup** and sign in with their password. Staff who enroll use their authenticator at sign-in and when changing their password. Promoting a staff account without an authenticator to MC puts it in **Pending Activation** so an MC can issue an activation code.
+- Staff can select **Authenticator** in the sidebar to turn it on with their current password and a code from the new authenticator. Turning it off requires their current password and a code from their enrolled authenticator. Either change signs the user out and revokes their other sessions. Their saved recovery code stays valid.
+- From sign-in, select **Recover Account**. **Reset Password** uses the saved recovery code and the existing authenticator. **Set Up or Replace Authenticator** uses the saved recovery code and current password, so staff can enroll later. After either succeeds, save the new single-use recovery code somewhere private. A failed attempt leaves the current recovery code valid.
+- If the recovery code is lost, an MC verifies the user's identity and selects **Recovery Options → Reissue Recovery Code** in **User Management**. The new code immediately replaces the old one and stays valid until used, reissued, or the account is reactivated. The user can save it or use it with whichever of their password or authenticator they still have.
+- If the user forgot their password and can’t use an authenticator, an MC verifies their identity and selects **Recovery Options → Reactivate Account**. This revokes existing sessions and puts the account in **Pending Activation**. The user enters the 30-minute code under **Activate Account** to set a new password and receive a new recovery code.
+- Deliver codes directly to the verified user, in person or through a verified agency-approved channel. MC manages invitations and code reissues from **User Management**. Users who can sign in can change their password from the dashboard. Security events are stored in `security_events` separately from the document audit history.
+
+### Last MC lockout
+
+If the last available MC is locked out, configure `DMS_SYSTEM_OWNER` in the server's local configuration with the owner's OS identity as returned by `whoami` on Windows. Run the following from the repository root on the administrative host under that OS identity, with the installation's database configuration.
+
+```powershell
+node server/scripts/account-officer.js owner-reactivate "MC username" "approved-case-reference"
+```
+
+The command requires an enabled MC account and checks whether another enabled, enrolled MC account is available. It records the owner identity and case reference and displays a 30-minute activation code. Use **Activate Account** to finish. If the code expires, the owner can run the command again.
+
+### First installation and existing accounts
+
+On an empty installation, an OS identity listed in `DMS_RECOVERY_OFFICERS` can run `node server/scripts/account-officer.js bootstrap "First MC" "approved-case-reference"`. Bootstrap requires a database with zero MC accounts.
+
+Production startup retires shipped default passwords. MC accounts without an authenticator require activation. Staff with an activated account and an individually chosen password can continue using their password after a restart. Outstanding codes from the former assisted recovery workflows are retired during the upgrade. For an account locked by the former officer process, use **Reactivate Account**. Shipped default passwords are rejected during setup and password changes. Only isolated tests and development installations explicitly configured with `DMS_SEED_DEMO_USERS=true` create demo users.
 
 ## Project layout
 

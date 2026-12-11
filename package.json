@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "private": true,
   "dependencies": {
-    "jspdf": "^4.1.0",
+    "jspdf": "4.2.1",
     "jspdf-autotable": "^5.0.7",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
@@ -14,6 +14,8 @@
   "main": "desktop/main.js",
   "scripts": {
     "start:live": "node --watch-path=server/index.js --watch-path=server/lib --watch-path=scripts/live-frontend.js server/index.js --live",
+    "start:local": "node --watch-path=server/index.js --watch-path=server/lib --watch-path=scripts/live-frontend.js server/index.js --live --local-dev",
+    "start:zerotier": "node server/index.js --zerotier",
     "start": "react-scripts start",
     "build": "react-scripts build",
     "test": "react-scripts test",
@@ -41,14 +43,19 @@
     ]
   },
   "devDependencies": {
-    "electron": "^40.6.0",
-    "electron-builder": "^26.8.1",
-    "webpack": "^5.105.0",
-    "webpack-dev-middleware": "^5.3.4",
     "@testing-library/dom": "^10.4.1",
     "@testing-library/jest-dom": "^6.9.1",
     "@testing-library/react": "^16.3.2",
-    "@testing-library/user-event": "^13.5.0"
+    "@testing-library/user-event": "^13.5.0",
+    "electron": "^40.6.0",
+    "electron-builder": "^26.8.1",
+    "webpack": "^5.105.0",
+    "webpack-dev-middleware": "^5.3.4"
   },
-  "proxy": "http://127.0.0.1:5000"
+  "proxy": "http://127.0.0.1:5000",
+  "overrides": {
+    "sockjs": {
+      "websocket-driver": "0.8.3"
+    }
+  }
 }

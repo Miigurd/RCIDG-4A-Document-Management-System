@@ -1,5 +1,21 @@
 import { API_BASE } from './constants';
 
+export async function copyCode(input) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(input.value);
+      return 'Code copied.';
+    }
+    input.focus();
+    input.select();
+    if (document.execCommand?.('copy')) return 'Code copied.';
+  } catch {
+    input.focus();
+    input.select();
+  }
+  return 'Code selected. Copy it manually.';
+}
+
 // ─── URL helpers ─────────────────────────────────────────────────────────────
 
 export function resolveFileUrl(fileUrl) {
@@ -73,6 +89,7 @@ export function makeApiFetch(authToken) {
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
     const data = await response.json().catch(() => ({}));
+    if (authToken && response.status === 401) window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
     if (!response.ok) throw new Error(data.error || 'Request failed');
     return data;
   };

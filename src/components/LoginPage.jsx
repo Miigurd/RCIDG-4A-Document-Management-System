@@ -1,15 +1,44 @@
+import { useState } from 'react';
+import AccountCredentials from './AccountCredentials';
+import AuthenticatorCode from './AuthenticatorCode';
 import loginBg from '../assets/login-bg.png';
 import logo from '../assets/cidg-logo.svg';
+
+function focusCode(input) {
+  input?.focus();
+}
 
 export default function LoginPage({
   username,
   setUsername,
   loginPassword,
   setLoginPassword,
+  totpCode,
+  setTotpCode,
+  startLogin,
   handleLogin,
   isLoading,
+  signInNotice,
+  onRecoveryCodeSaved,
   apiError,
+  setApiError,
 }) {
+  const [challenge, setChallenge] = useState('');
+
+  async function continueToAuthenticator(event) {
+    event.preventDefault();
+    if (isLoading) return;
+    const verifiedChallenge = await startLogin();
+    if (verifiedChallenge) setChallenge(verifiedChallenge);
+  }
+
+  function backToSignIn() {
+    setTotpCode('');
+    setLoginPassword('');
+    setApiError('');
+    setChallenge('');
+  }
+
   return (
     <section className="login" aria-label="Login">
       <div className="login__image" aria-hidden="true">
@@ -22,32 +51,74 @@ export default function LoginPage({
           </div>
           <h1>RCIDG 4A</h1>
           <p className="login__subtitle">Document Management System</p>
-          <form className="login__form">
-            {apiError && <div className="form-panel__error">{apiError}</div>}
-            <label>
-              Username
-              <input
-                type="text"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleLogin(); }}
-                placeholder="Enter your username"
-                autoComplete="username"
+          {challenge ? (
+            <form
+              className="login__form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (!isLoading) handleLogin(challenge);
+              }}
+            >
+              {apiError && (
+                <div className="form-panel__error" role="alert">
+                  {apiError}
+                </div>
+              )}
+              <AuthenticatorCode
+                ref={focusCode}
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                disabled={isLoading}
               />
-            </label>
-            <label>
-              Password
-              <input
-                type="password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleLogin(); }}
-              />
-            </label>
-            <button type="button" onClick={handleLogin} disabled={isLoading}>
-              {isLoading ? 'Signing In...' : 'Sign In'}
-            </button>
-          </form>
+              <button disabled={isLoading}>
+                {isLoading ? 'Signing In...' : 'Verify and Sign In'}
+              </button>
+              <button type="button" disabled={isLoading} onClick={backToSignIn}>
+                Back to Sign-In
+              </button>
+            </form>
+          ) : (
+            <AccountCredentials signInPending={isLoading} onRecoveryCodeSaved={onRecoveryCodeSaved}>
+              <form className="login__form" onSubmit={continueToAuthenticator}>
+                {signInNotice && (
+                  <p className="login__success" role="status">
+                    {signInNotice}
+                  </p>
+                )}
+                {apiError && (
+                  <div className="form-panel__error" role="alert">
+                    {apiError}
+                  </div>
+                )}
+                <label>
+                  Username
+                  <input
+                    type="text"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="Enter Your Username"
+                    autoComplete="username"
+                    disabled={isLoading}
+                    required
+                  />
+                </label>
+                <label>
+                  Password
+                  <input
+                    type="password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    autoComplete="current-password"
+                    disabled={isLoading}
+                    required
+                  />
+                </label>
+                <button disabled={isLoading}>
+                  {isLoading ? 'Checking Credentials...' : 'Sign In'}
+                </button>
+              </form>
+            </AccountCredentials>
+          )}
         </div>
       </div>
     </section>

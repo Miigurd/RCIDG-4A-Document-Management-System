@@ -1,9 +1,15 @@
 import logo from '../assets/cidg-logo.svg';
 import { SECTION_LABELS, parseSections } from '../constants';
+import ChangePassword from './ChangePassword';
+import AuthenticatorSettings from './AuthenticatorSettings';
 
-export default function Sidebar({ navItems, activeSection, setActiveSection, isMc, currentUser, handleLogout }) {
+export default function Sidebar({
+  navItems, activeSection, setActiveSection, isMc, currentUser, authToken, handleLogout,
+  onPasswordChanged, onAuthenticatorChanged,
+}) {
+  const authenticatorEnabled = isMc || currentUser?.authenticatorEnabled !== false;
   return (
-    <aside className="sidebar">
+    <aside className="sidebar" aria-label="Dashboard Sidebar">
       <div className="sidebar__brand">
         <div className="seal-wrap">
           <img className="sidebar__seal" src={logo} alt="RCIDG 4A Seal" />
@@ -48,10 +54,14 @@ export default function Sidebar({ navItems, activeSection, setActiveSection, isM
 
       <div className="sidebar__profile">
         <span className="sidebar__profile-name">{currentUser?.username}</span>
-        <div className="sidebar__profile-badges">
-          <span className="sidebar__profile-badge">Role: {currentUser?.role}</span>
-          {currentUser?.role !== 'MC' && (
-            <span className="sidebar__profile-badge">Section: {parseSections(currentUser?.section).join(', ')}</span>
+        <div className="sidebar__profile-actions">
+          <ChangePassword token={authToken} onChanged={onPasswordChanged} authenticatorEnabled={authenticatorEnabled} />
+          {!isMc && (
+            <AuthenticatorSettings
+              token={authToken}
+              authenticatorEnabled={authenticatorEnabled}
+              onChanged={onAuthenticatorChanged}
+            />
           )}
         </div>
       </div>
