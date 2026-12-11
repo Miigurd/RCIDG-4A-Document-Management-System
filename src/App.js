@@ -32,7 +32,7 @@ function App() {
   const [view, setView] = useState(() => tabSession.token ? 'dashboard' : 'login');
   const [activeSection, setActiveSection] = useState(() => {
     const user = tabSession.user;
-    const section = user?.role === 'SECTION' && parseSections(user.section)[0];
+    const section = user?.role === 'SECTION' && parseSections(user.section).find((key) => Object.hasOwn(SECTION_LABELS, key));
     return SECTION_LABELS[section] || 'MC Master List';
   });
   const [isTableExpanded, setIsTableExpanded] = useState(false);
@@ -122,14 +122,12 @@ function App() {
     if (sessionRestoredRef.current) return;
     sessionRestoredRef.current = true;
     if (!currentUser || currentUser.role !== 'SECTION' || !currentUser.section) return;
-    const sections = parseSections(currentUser.section);
-    const sec = sections[0];
+    const sec = parseSections(currentUser.section).find((key) => Object.hasOwn(SECTION_LABELS, key));
     if (!sec) return;
     setRecordForm((prev) => ({
       ...prev,
       section: sec,
       fromValue: DEFAULT_FROM[sec] || prev.fromValue,
-      concernedUnits: DEFAULT_FROM[sec] || prev.concernedUnits,
       receivedBy: RECEIVED_BY[sec]?.[0] || '',
     }));
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -145,7 +143,6 @@ function App() {
         ...prev,
         section: sectionDefaults.section,
         fromValue: sectionDefaults.fromValue,
-        concernedUnits: sectionDefaults.concernedUnits,
         receivedBy: sectionDefaults.receivedBy,
       }));
     }

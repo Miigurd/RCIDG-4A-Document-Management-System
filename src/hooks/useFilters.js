@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
-import { SECTION_LABELS } from '../constants';
+import { SECTION_LABELS, parseSections } from '../constants';
 
 // Supported field prefixes for smart search:
 //   ctrl:<value>    — MC or Section control number
@@ -82,16 +82,18 @@ export function useFilters({ records, currentUser, isMc, activeSection }) {
     setSortOrder('asc');
   };
 
-  const isFiltered = filterAction !== 'ALL' || filterSection !== 'ALL' || filterStatus !== 'ALL' || filterMonth || filterYear || dateFrom || dateTo || sortOrder !== 'asc';
+  const isFiltered = filterAction !== 'ALL' || (activeSection === 'MC Master List' && filterSection !== 'ALL') ||
+    filterStatus !== 'ALL' || filterMonth || filterYear || dateFrom || dateTo || sortOrder !== 'asc';
 
   const displayRecords = useMemo(() => {
+    const assignedSections = parseSections(currentUser?.section);
     const activeSectionKey = Object.keys(SECTION_LABELS).find(
       (key) => SECTION_LABELS[key] === activeSection
     );
 
     const filtered = records.filter((row) => {
       const isViewer = currentUser?.role === 'VIEWER';
-      if (!isMc && !isViewer && row.section !== currentUser?.section) return false;
+      if (!isMc && !isViewer && !assignedSections.includes(row.section)) return false;
       if (activeSection !== 'MC Master List' && activeSectionKey && row.section !== activeSectionKey) return false;
       if (activeSection === 'MC Master List' && filterSection !== 'ALL' && row.section !== filterSection) return false;
       if (filterAction !== 'ALL' && row.actionTaken !== filterAction) return false;

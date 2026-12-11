@@ -106,14 +106,17 @@ export default function Toolbar({
           title="Smart search: type freely, or prefix with ctrl: subject: from: by: status: unit: to target a specific field. Multiple terms are AND-coupled."
         />
 
-        <select
-          value={filterSection}
-          onChange={(e) => setFilterSection(e.target.value)}
-          className={filterSection !== 'ALL' ? 'filter-active' : ''}
-        >
-          <option value="ALL">All Sections</option>
-          {SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
+        {activeSection === 'MC Master List' && (
+          <select
+            aria-label="Filter by section"
+            value={filterSection}
+            onChange={(e) => setFilterSection(e.target.value)}
+            className={filterSection !== 'ALL' ? 'filter-active' : ''}
+          >
+            <option value="ALL">All Sections</option>
+            {SECTIONS.map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        )}
 
         <select
           value={filterAction}
@@ -162,32 +165,34 @@ export default function Toolbar({
           <option value="desc">↓ Descending</option>
         </select>
 
-        <div className="toolbar__date">
-          <label className="toolbar__date-label">
-            From
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => setDateFrom(e.target.value)}
-              className={dateFrom ? 'filter-active' : ''}
-            />
-          </label>
-          <label className="toolbar__date-label">
-            To
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => setDateTo(e.target.value)}
-              className={dateTo ? 'filter-active' : ''}
-            />
-          </label>
-        </div>
+        <div className="toolbar__date-row">
+          <div className="toolbar__date">
+            <label className="toolbar__date-label">
+              From
+              <input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className={dateFrom ? 'filter-active' : ''}
+              />
+            </label>
+            <label className="toolbar__date-label">
+              To
+              <input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className={dateTo ? 'filter-active' : ''}
+              />
+            </label>
+          </div>
 
-        {isFiltered && (
-          <button type="button" className="toolbar__clear-filters" onClick={clearFilters}>
-            Clear Filters
-          </button>
-        )}
+          {isFiltered && (
+            <button type="button" className="toolbar__clear-filters" onClick={clearFilters}>
+              Clear Filters
+            </button>
+          )}
+        </div>
         <span className="toolbar__count">
           {shownCount === totalCount
             ? `${totalCount} record${totalCount !== 1 ? 's' : ''}`

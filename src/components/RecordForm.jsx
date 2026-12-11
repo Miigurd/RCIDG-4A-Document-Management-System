@@ -61,7 +61,8 @@ export default function RecordForm({
                   section: next,
                   fromValue: DEFAULT_FROM[next],
                   fromCustom: '',
-                  concernedUnits: DEFAULT_FROM[next],
+                  concernedUnits: '',
+                  concernedUnitsCustom: '',
                   receivedBy: RECEIVED_BY[next]?.[0] || '',
                 }));
                 setFormErrors((prev) => {
@@ -261,6 +262,7 @@ export default function RecordForm({
               value={recordForm.actionTaken}
               onChange={(e) => setRecordForm((prev) => ({ ...prev, actionTaken: e.target.value }))}
             >
+              <option value="">Select Action</option>
               <option value="DRAFTED">Drafted</option>
               <option value="DISSEMINATED">Disseminated</option>
               <option value="FILED">Filed</option>
@@ -333,6 +335,7 @@ export default function RecordForm({
               aria-label="Concerned Units"
               onChange={(e) => handleFieldChange('concernedUnits', e.target.value)}
             >
+              <option value="">Select a Unit</option>
               {fromOpts.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           </label>

@@ -46,7 +46,27 @@ describe('account management', () => {
     jest.restoreAllMocks();
     if (server) await new Promise((r) => server.close(r));
   });
-  test.each(['MC', 'SECTION', 'VIEWER'])(
+  test('MC can deactivate and activate an account with a legacy section assignment', async () => {
+    const section = JSON.stringify(['OPN', 'OPN/PCR']);
+    const user = await db.createUser({ username: 'legacy-section-user', role: 'SECTION', section, password: '!' });
+
+    const response = await request(app).put('/users/' + user.id)
+      .set('Authorization', 'Bearer ' + mc)
+      .send({ isActive: 0 });
+
+    expect(response.status).toBe(200);
+    expect(response.body.user).toMatchObject({ section, isActive: false });
+    expect(await db.getUserById(user.id)).toMatchObject({ section, isActive: 0 });
+
+    const activated = await request(app).put('/users/' + user.id)
+      .set('Authorization', 'Bearer ' + mc)
+      .send({ isActive: 1 });
+
+    expect(activated.status).toBe(200);
+    expect(activated.body.user).toMatchObject({ section, isActive: true });
+    expect(await db.getUserById(user.id)).toMatchObject({ section, isActive: 1 });
+  });
+  test.each(['MC', 'SECTION'])(
     'MC creates a pending %s account and can reissue its invitation',
     async (role) => {
       const username = 'new-' + role;
@@ -108,7 +128,7 @@ describe('account management', () => {
       expect((await post('/auth/reset', reset)).status).toBe(400);
     },
   );
-  test.each(['MC', 'SECTION', 'VIEWER'])(
+  test.each(['MC', 'SECTION'])(
     '%s can retry a password change after an incorrect password or authenticator code',
     async (role) => {
       const username = 'change-password-' + role;
@@ -212,9 +232,12 @@ describe('account management', () => {
     const username = 'password-only-' + role;
     const { body: invite } = await post('/users', { username, role, section: 'INTEL' }, mc);
     const activation = { username, password, code: invite.code };
-    const { body: setup } = await post('/auth/activate', activation);
-    expect(setup.canSkipAuthenticator).toBe(true);
-    const activated = await post('/auth/activate', { ...activation, skipAuthenticator: true });
+    const initial = await post('/auth/activate', activation);
+    if (role === 'SECTION') expect(initial.body.canSkipAuthenticator).toBe(true);
+    else expect(initial.body.enrollment).toBeUndefined();
+    const activated = role === 'VIEWER'
+      ? initial
+      : await post('/auth/activate', { ...activation, skipAuthenticator: true });
     expect(activated.status).toBe(200);
     expect(activated.body).toMatchObject({ backupCode: expect.any(String), authenticatorEnabled: false });
     expect((await post('/auth/activate', { ...activation, skipAuthenticator: true })).status).toBe(400);
@@ -289,7 +312,7 @@ describe('account management', () => {
   });
   test('a user can replace an authenticator using their password and one saved recovery code', async () => {
     const username = 'lost-phone';
-    const { body: invite } = await post('/users', { username, role: 'VIEWER' }, mc);
+    const { body: invite } = await post('/users', { username, role: 'SECTION', section: 'INVES' }, mc);
     const fields = { username, code: invite.code, password };
     const { body: setup } = await post('/auth/activate', fields);
     const confirmed = await post('/auth/activate', {
@@ -372,9 +395,9 @@ describe('account management', () => {
       })).status,
     ).toBe(200);
   });
-  test.each(['MC', 'VIEWER'])('MC can reactivate an existing %s with the standard activation flow', async (role) => {
+  test.each(['MC', 'SECTION'])('MC can reactivate an existing %s with the standard activation flow', async (role) => {
     const username = 'reactivate-' + role;
-    const { body: invite } = await post('/users', { username, role }, mc);
+    const { body: invite } = await post('/users', { username, role, section: 'INVES' }, mc);
     const fields = { username, code: invite.code, password };
     const { body: setup } = await post('/auth/activate', fields);
     const initial = await post('/auth/activate', {
@@ -413,13 +436,29 @@ describe('account management', () => {
       username, password: newFields.password, totpCode: nextCode(username),
     })).body.user.role).toBe(role);
   });
+  test('an already enrolled viewer can sign in again using only a password', async () => {
+    const username = 'enrolled-viewer';
+    const { body: invite } = await post('/users', { username, role: 'VIEWER' }, mc);
+    expect((await post('/auth/activate', { username, password, code: invite.code })).status).toBe(200);
+    const sealed = totp.seal('JBSWY3DPEHPK3PXP', 'user:' + invite.user.id);
+    await db.securityTransaction(q =>
+      q('UPDATE users SET totp_secret=? WHERE id=?', [sealed, invite.user.id]),
+    );
+
+    const first = await post('/auth/login/start', { username, password });
+    expect(first.body.token).toBeTruthy();
+    expect(first.body.challenge).toBeUndefined();
+    expect((await post('/auth/logout', {}, first.body.token)).status).toBe(200);
+    expect((await post('/auth/login', { username, password })).body.token).toBeTruthy();
+    expect((await db.getUserById(invite.user.id)).totp_secret).toBe(sealed);
+  });
   test('promotion revokes old sessions and keeps the required authenticator', async () => {
     const login = await post('/auth/login', {
-      username: 'new-VIEWER',
+      username: 'new-SECTION',
       password,
-      totpCode: nextCode('new-VIEWER'),
+      totpCode: nextCode('new-SECTION'),
     });
-    const u = await db.getUserByUsername('new-VIEWER');
+    const u = await db.getUserByUsername('new-SECTION');
     const update = await request(app)
       .put('/users/' + u.id)
       .set('Authorization', 'Bearer ' + mc)

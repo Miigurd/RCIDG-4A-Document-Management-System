@@ -128,9 +128,9 @@ describe('Login Functionality', () => {
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
       enrollment: 'test-enrollment', qrCode: 'data:image/png;base64,AAAA', setupKey: 'MOCKSETUPKEY'
     }) });
-    fireEvent.click(screen.getByRole('button', { name: 'Set Up Authenticator' }));
+    fireEvent.click(screen.getByRole('button', { name: activating ? 'Confirm Activation' : 'Set Up Authenticator' }));
     await screen.findByRole('img', { name: 'Authenticator Setup QR Code' });
-    expect(screen.queryByRole('button', { name: 'Skip Authenticator Setup' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Continue Without Authenticator' })).not.toBeInTheDocument();
     for (const label of ['Username', codeLabel, /^create password/i, 'Confirm Password', 'Current Password']) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     }
@@ -162,7 +162,7 @@ describe('Login Functionality', () => {
     expect(screen.queryByDisplayValue('test-recovery-code')).not.toBeInTheDocument();
   });
 
-  test('staff can skip enrollment, save the recovery code, and sign in with just a password', async () => {
+  test.each([false, true])('staff can skip enrollment and sign in with a password (preview setup: %s)', async (previewSetup) => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Activate Account' }));
     const username = 'staff-member';
@@ -180,9 +180,15 @@ describe('Login Functionality', () => {
         setupKey: 'MOCKSETUPKEY', canSkipAuthenticator: true,
       }),
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Set Up Authenticator' }));
-    const skip = await screen.findByRole('button', { name: 'Skip Authenticator Setup' });
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Activation' }));
+    const skip = await screen.findByRole('button', { name: 'Continue Without Authenticator' });
     expect(skip).toHaveAttribute('formnovalidate');
+    expect(screen.getByRole('heading', { name: 'Use an authenticator?' })).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'Authenticator Setup QR Code' })).not.toBeInTheDocument();
+    if (previewSetup) {
+      fireEvent.click(screen.getByRole('button', { name: 'Set Up Authenticator' }));
+      expect(screen.getByRole('img', { name: 'Authenticator Setup QR Code' })).toBeInTheDocument();
+    }
     fetch.mockResolvedValueOnce({
       ok: true, json: async () => ({ backupCode: 'saved-code', authenticatorEnabled: false }),
     });
@@ -203,7 +209,7 @@ describe('Login Functionality', () => {
     fetch.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
-        token: 'test-token', user: { username, role: 'VIEWER', authenticatorEnabled: false },
+        token: 'test-token', user: { username, role: 'SECTION', section: 'INTEL', authenticatorEnabled: false },
       }),
     });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
@@ -497,13 +503,40 @@ describe('User Management Recovery', () => {
   });
 });
 
+test('editing sections drops legacy values that have no checkbox', async () => {
+  const updateUser = jest.fn().mockResolvedValue({});
+  render(<UserManagement
+    users={[{ id: 42, username: 'PCPL Bueno', role: 'SECTION', section: '["OPN","OPN/PCR"]', isActive: true }]}
+    loadUsers={jest.fn()} updateUser={updateUser} currentUser={{ username: 'admin' }}
+  />);
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  const form = within(screen.getByRole('dialog', { name: 'Edit User' }));
+  expect(form.getByRole('checkbox', { name: 'Operation Section' })).toBeChecked();
+  fireEvent.click(form.getByRole('checkbox', { name: 'PCR Section' }));
+  await userEvent.click(form.getByRole('button', { name: 'Save Changes' }));
+  expect(updateUser).toHaveBeenCalledWith(42, expect.objectContaining({ section: '["OPN","PCR"]' }));
+});
+
 describe('Logout Functionality', () => {
-  test('allows user to logout', async () => {
+  test('keeps the session on cancel and logs out on confirmation', async () => {
     storeSession();
+    const token = tabSession.token;
 
     render(<App />);
 
-    await userEvent.click(screen.getByRole('button', { name: /logout/i }));
+    const trigger = screen.getByRole('button', { name: 'Logout' });
+    const dialog = document.querySelector('dialog[aria-labelledby="logout-title"]');
+    dialog.showModal = () => dialog.setAttribute('open', '');
+    dialog.close = () => dialog.removeAttribute('open');
+
+    await userEvent.click(trigger);
+    expect(tabSession.token).toBe(token);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(dialog).not.toHaveAttribute('open');
+    expect(tabSession.token).toBe(token);
+
+    await userEvent.click(trigger);
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Confirm Logout' }));
     expect(tabSession.token).toBe('');
     expect(tabSession.user).toBeNull();
     expect(screen.queryByText('Password saved. Sign in with your new password.')).not.toBeInTheDocument();
@@ -545,7 +578,7 @@ test.each([
   expect(within(sidebar).getByText(user.username)).toBeInTheDocument();
   expect(within(sidebar).queryByText(/^(Role|Section):/)).not.toBeInTheDocument();
   expect(screen.queryByText('My account')).not.toBeInTheDocument();
-  const dialog = sidebar.querySelector('dialog');
+  const dialog = sidebar.querySelector('dialog[aria-labelledby="change-password-title"]');
   dialog.showModal = showModal;
   dialog.close = close;
 
@@ -675,6 +708,25 @@ describe('Records Management', () => {
     expect(await screen.findByText('MC-2026-001')).toBeInTheDocument();
   });
 
+  test('a multi-section user sees the records for each selected section', async () => {
+    tabSession.user = { username: 'multi-section-user', role: 'SECTION', section: '["INVES","PCR"]' };
+    const records = ['INVES', 'PCR'].map((section, index) => ({
+      id: index + 1, mcCtrlNo: 'MC-2026-00' + (index + 1),
+      sectionCtrlNo: section + '-2026-001', section, dateReceived: '2026-02-18',
+      subjectText: 'Record for ' + section,
+    }));
+    fetch.mockImplementation(async (url) => ({
+      ok: true, json: async () => url === '/records' ? { records } : {},
+    }));
+
+    render(<App />);
+    expect(await screen.findByText('Record for INVES')).toBeInTheDocument();
+    expect(screen.queryByText('Record for PCR')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'PCR Section' }));
+    expect(await screen.findByText('Record for PCR')).toBeInTheDocument();
+    expect(screen.queryByText('Record for INVES')).not.toBeInTheDocument();
+  });
+
   test('handles record search functionality', async () => {
     render(<App />);
 
@@ -687,12 +739,17 @@ describe('Records Management', () => {
     }
   });
 
-  test('allows filtering by section', async () => {
+  test('shows the section filter only on the MC Master List', async () => {
+    tabSession.user = { username: 'test-mc', role: 'MC' };
     render(<App />);
 
-    const sectionFilter = screen.getByDisplayValue('All Sections');
+    const sectionFilter = screen.getByRole('combobox', { name: 'Filter by section' });
     await userEvent.selectOptions(sectionFilter, 'INVES');
     expect(sectionFilter).toHaveValue('INVES');
+    await userEvent.click(screen.getByRole('button', { name: 'Investigation Section' }));
+    expect(screen.queryByRole('combobox', { name: 'Filter by section' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'MC Master List' }));
+    expect(screen.getByRole('combobox', { name: 'Filter by section' })).toHaveValue('INVES');
   });
 });
 

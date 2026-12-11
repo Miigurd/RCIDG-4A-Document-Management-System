@@ -1,6 +1,6 @@
 import { credentialRequest } from '../accountCredentials';
 import { useState, useEffect, useRef } from 'react';
-import { API_BASE, DEFAULT_FROM, RECEIVED_BY, SECTION_LABELS } from '../constants';
+import { API_BASE, DEFAULT_FROM, RECEIVED_BY, SECTION_LABELS, parseSections } from '../constants';
 
 /** Parse the exp claim from a JWT without a library */
 function getTokenExpiry(token) {
@@ -130,14 +130,16 @@ export function useAuth() {
     tabSession.token = data.token;
     tabSession.user = loggedUser;
 
+    const section = loggedUser.role === 'SECTION'
+      ? parseSections(loggedUser.section).find((key) => Object.hasOwn(SECTION_LABELS, key))
+      : undefined;
     const sectionDefaults =
-      loggedUser.role === 'SECTION' && loggedUser.section
+      section
         ? {
-            section: loggedUser.section,
-            activeSection: SECTION_LABELS[loggedUser.section],
-            fromValue: DEFAULT_FROM[loggedUser.section],
-            concernedUnits: DEFAULT_FROM[loggedUser.section],
-            receivedBy: RECEIVED_BY[loggedUser.section]?.[0] || '',
+            section,
+            activeSection: SECTION_LABELS[section],
+            fromValue: DEFAULT_FROM[section],
+            receivedBy: RECEIVED_BY[section]?.[0] || '',
           }
         : {};
     onSuccess(data.token, loggedUser, sectionDefaults);

@@ -7,6 +7,12 @@ const makeConfig = require('react-scripts/config/webpack.config');
 module.exports = function mountLiveFrontend(app, express) {
   const publicDir = path.resolve(__dirname, '../public');
   const config = makeConfig('production');
+  // Keep minification enabled without the worker protocol used by react-scripts.
+  for (const minimizer of config.optimization.minimizer) {
+    if (minimizer.options && 'parallel' in minimizer.options) {
+      minimizer.options.parallel = false;
+    }
+  }
   const compiler = webpack(config);
   const clients = new Set();
   let revision;

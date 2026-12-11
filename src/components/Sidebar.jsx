@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import logo from '../assets/cidg-logo.svg';
 import { SECTION_LABELS, parseSections } from '../constants';
 import ChangePassword from './ChangePassword';
@@ -7,6 +8,7 @@ export default function Sidebar({
   navItems, activeSection, setActiveSection, isMc, currentUser, authToken, handleLogout,
   onPasswordChanged, onAuthenticatorChanged,
 }) {
+  const logoutDialog = useRef(null);
   const authenticatorEnabled = isMc || currentUser?.authenticatorEnabled !== false;
   return (
     <aside className="sidebar" aria-label="Dashboard Sidebar">
@@ -47,10 +49,21 @@ export default function Sidebar({
             </button>
           );
         })}
-        <button type="button" className="sidebar__link sidebar__link--logout" onClick={handleLogout}>
+        <button type="button" className="sidebar__link sidebar__link--logout" aria-haspopup="dialog"
+          onClick={() => logoutDialog.current.showModal()}>
           Logout
         </button>
       </nav>
+
+      <dialog className="modal__card account-dialog" ref={logoutDialog} aria-labelledby="logout-title">
+        <h3 id="logout-title">Log out?</h3>
+        <div className="modal__actions">
+          <button type="button" className="secondary" onClick={() => logoutDialog.current.close()}>
+            Cancel
+          </button>
+          <button type="button" onClick={handleLogout}>Confirm Logout</button>
+        </div>
+      </dialog>
 
       <div className="sidebar__profile">
         <span className="sidebar__profile-name">{currentUser?.username}</span>

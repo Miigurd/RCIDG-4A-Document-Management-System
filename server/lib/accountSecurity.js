@@ -237,7 +237,7 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
     route(async (q, req) => {
       const user = await verifyPassword(q, req.body);
       requireAvailable(user);
-      if (!user.totp_secret) return beginSession(q, user);
+      if (user.role === 'VIEWER' || !user.totp_secret) return beginSession(q, user);
       const challenge = secret();
       const expires = new Date(Date.now() + 5 * 60000).toISOString();
       await q(
@@ -256,7 +256,7 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
         req.body.challenge !== undefined
           ? await verifyLoginChallenge(q, req.body)
           : await verifyPassword(q, req.body);
-      if (u.totp_secret) await verifyAuthenticator(q, u, req.body.totpCode);
+      if (u.role !== 'VIEWER' && u.totp_secret) await verifyAuthenticator(q, u, req.body.totpCode);
       await q('DELETE FROM login_challenges WHERE user_id=?', [u.id]);
       return beginSession(q, u);
     }),
@@ -408,7 +408,7 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
         if (!replacing) validatePassword(req.body.password);
         let sealedSecret = u.totp_secret;
         let step;
-        if (skipAuthenticator) {
+        if ((activating && u.role === 'VIEWER') || skipAuthenticator) {
           sealedSecret = null;
           step = -1;
         } else if (purpose !== 'reset') {

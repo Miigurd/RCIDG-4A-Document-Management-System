@@ -1210,7 +1210,9 @@ app.put(
       const name = username?.trim() ?? target.username;
       const nextRole = role ?? target.role;
       const nextSection = nextRole === 'SECTION' ? (section ?? target.section) : null;
-      if (nextRole === 'SECTION' && !validAccountSection(nextSection))
+      const statusOnly = isActive !== undefined &&
+        username === undefined && role === undefined && section === undefined;
+      if (nextRole === 'SECTION' && !statusOnly && !validAccountSection(nextSection))
         return { error: 'Section is required' };
       const enabled = isActive === undefined ? security.active(target) : Boolean(isActive);
       if (id === req.user.id && (!enabled || nextRole !== target.role))

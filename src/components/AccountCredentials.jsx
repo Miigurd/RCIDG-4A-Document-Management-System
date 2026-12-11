@@ -23,6 +23,7 @@ export default function AccountCredentials({ children, signInPending, onRecovery
   const choosingRecovery = mode === 'recovery-options';
   const recovering = replacing || mode === 'reset';
   const enrolling = mode === 'activate' || replacing;
+  const choosingAuthenticator = setup?.canSkipAuthenticator && !setup.showAuthenticator;
 
   function open(value) {
     setMode(value);
@@ -180,18 +181,34 @@ export default function AccountCredentials({ children, signInPending, onRecovery
             )}
             {!setup && replacing && <CurrentPasswordField />}
             {!setup && !replacing && <NewPasswordFields />}
-            {setup && <AuthenticatorSetup qrCode={setup.qrCode} setupKey={setup.setupKey} />}
-            {(!enrolling || setup) && <AuthenticatorCode />}
-            <button disabled={busy}>
-              {enrolling
-                ? setup
-                  ? 'Confirm Authenticator'
-                  : 'Set Up Authenticator'
-                : 'Save Password'}
-            </button>
+            {choosingAuthenticator ? (
+              <>
+                <h2>Use an authenticator?</h2>
+                <p>An authenticator adds a verification code when you sign in.</p>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSetup((current) => ({ ...current, showAuthenticator: true }))}
+                >
+                  Set Up Authenticator
+                </button>
+              </>
+            ) : (
+              <>
+                {setup && <AuthenticatorSetup qrCode={setup.qrCode} setupKey={setup.setupKey} />}
+                {(!enrolling || setup) && <AuthenticatorCode />}
+                <button disabled={busy}>
+                  {enrolling
+                    ? setup
+                      ? 'Confirm Authenticator'
+                      : replacing ? 'Set Up Authenticator' : 'Confirm Activation'
+                    : 'Save Password'}
+                </button>
+              </>
+            )}
             {setup?.canSkipAuthenticator && (
               <button type="submit" value="skip-authenticator" formNoValidate disabled={busy}>
-                Skip Authenticator Setup
+                Continue Without Authenticator
               </button>
             )}
             {setup && (

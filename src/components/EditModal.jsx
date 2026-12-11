@@ -279,6 +279,7 @@ export default function EditModal({
                 value={editForm.actionTaken || ''}
                 onChange={(e) => handleEditFieldChange('actionTaken', e.target.value)}
               >
+                <option value="">Select Action</option>
                 <option value="DRAFTED">Drafted</option>
                 <option value="DISSEMINATED">Disseminated</option>
                 <option value="FILED">Filed</option>
@@ -372,6 +373,7 @@ export default function EditModal({
                 className={getEditFieldClass('concernedUnits')}
                 onChange={(e) => handleEditFieldChange('concernedUnits', e.target.value)}
               >
+                <option value="">Select a Unit</option>
                 {fromOpts.map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             </label>

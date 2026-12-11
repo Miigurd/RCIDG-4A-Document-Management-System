@@ -702,6 +702,14 @@ textarea:focus {
   max-width: 100%;
 }
 
+.toolbar__date-row {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px;
+}
+
 .toolbar__count {
   flex-basis: 100%;
   font-size: 11px;
@@ -2247,7 +2255,7 @@ textarea:focus {
   background: var(--panel);
 }
 
-.user-management__row--inactive td {
+.user-management__row--inactive td:not(.user-management__actions) {
   opacity: 0.5;
 }
 

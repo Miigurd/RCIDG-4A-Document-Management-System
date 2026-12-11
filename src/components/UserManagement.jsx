@@ -2,6 +2,8 @@ import { copyCode, makeApiFetch } from '../utils';
 import { useEffect, useRef, useState } from 'react';
 import { SECTIONS, SECTION_LABELS, parseSections, serializeSections } from '../constants';
 
+const isAccountActive = (user) => user.isActive === 1 || user.isActive === true;
+
 const EMPTY_FORM = {
   username: '',
   role: 'SECTION',
@@ -42,11 +44,15 @@ export default function UserManagement({
   };
 
   const openEdit = (user) => {
+    const storedSections = parseSections(user.section);
+    const sections = Array.isArray(storedSections)
+      ? storedSections.map((section) => section === 'PMSU' ? 'PSMU' : section).filter((section) => SECTIONS.includes(section))
+      : [];
     setForm({
       username: user.username,
       role: user.role,
-      sections: parseSections(user.section).length > 0 ? parseSections(user.section) : ['INVES'],
-      isActive: user.isActive === 1 || user.isActive === true,
+      sections: [...new Set(sections)],
+      isActive: isAccountActive(user),
     });
     setFormError('');
     setModal({ open: true, mode: 'edit', user });
@@ -63,6 +69,10 @@ export default function UserManagement({
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (form.role === 'SECTION' && form.sections.length === 0) {
+      setFormError('Select at least one section.');
+      return;
+    }
     setFormError('');
     setIsSaving(true);
     try {
@@ -101,7 +111,7 @@ export default function UserManagement({
   };
 
   const handleToggleActive = async (user) => {
-    const nowActive = user.isActive === 1 || user.isActive === true;
+    const nowActive = isAccountActive(user);
     try {
       await updateUser(user.id, { isActive: nowActive ? 0 : 1 });
     } catch {
@@ -137,6 +147,106 @@ export default function UserManagement({
     setModal((current) => (current.code === code ? { ...current, copyMessage } : current));
   };
 
+  const activeUsers = users.filter(isAccountActive);
+  const deactivatedUsers = users.filter((user) => !isAccountActive(user));
+
+  const renderUserRow = (user, idx) => {
+    const isActive = isAccountActive(user);
+    const pendingActivation = isActive && Boolean(user.pending);
+    const isSelf = user.username === currentUser?.username;
+    return (
+      <tr
+        key={user.id}
+        className={
+          !isActive
+            ? 'user-management__row user-management__row--inactive'
+            : 'user-management__row'
+        }
+      >
+        <td className="user-management__cell-num">{idx + 1}</td>
+        <td>
+          <strong>{user.username}</strong>
+          {isSelf && <span className="user-management__you"> (you)</span>}
+        </td>
+        <td>
+          <span
+            className={`user-management__role user-management__role--${user.role.toLowerCase()}`}
+          >
+            {user.role}
+          </span>
+        </td>
+        <td>
+          {user.section ? (
+            parseSections(user.section)
+              .map((s) => SECTION_LABELS[s] || s)
+              .join(', ')
+          ) : (
+            <span style={{ color: '#aaa' }}>N/A</span>
+          )}
+        </td>
+        <td>
+          <span
+            className={`user-management__status user-management__status--${isActive ? 'active' : 'inactive'}`}
+          >
+            {isActive
+              ? pendingActivation
+                ? 'Pending activation'
+                : 'Active'
+              : 'Disabled'}
+          </span>
+        </td>
+        <td className="user-management__actions">
+          {pendingActivation && (
+            <button
+              type="button"
+              className="um-btn um-btn--edit"
+              aria-haspopup="dialog"
+              disabled={isIssuingCode}
+              onClick={() => issueAccessCode(user)}
+            >
+              Reissue Activation Code
+            </button>
+          )}
+          {isActive && !pendingActivation && (
+            <button
+              type="button"
+              className="um-btn um-btn--edit"
+              aria-haspopup="dialog"
+              disabled={isIssuingCode}
+              onClick={() => {
+                setFormError('');
+                setModal({ open: true, mode: 'recovery', user });
+              }}
+            >
+              Recovery Options
+            </button>
+          )}
+          {isActive && !pendingActivation && (
+            <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
+              Edit
+            </button>
+          )}
+          {!pendingActivation && !isSelf && (
+            <button
+              className={`um-btn ${isActive ? 'um-btn--deactivate' : 'um-btn--activate'}`}
+              onClick={() => handleToggleActive(user)}
+            >
+              {isActive ? 'Deactivate' : 'Activate'}
+            </button>
+          )}
+          {!isSelf && (
+            <button
+              className="um-btn um-btn--delete"
+              onClick={() => setDeleteConfirm(user)}
+            >
+              Delete
+            </button>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
   return (
     <div className="user-management">
       {formError && !modal.open && <p role="alert">{formError}</p>}
@@ -170,103 +280,18 @@ export default function UserManagement({
                   </td>
                 </tr>
               )}
-              {users.map((user, idx) => {
-                const isActive = user.isActive === 1 || user.isActive === true;
-                const pendingActivation = isActive && Boolean(user.pending);
-                const isSelf = user.username === currentUser?.username;
-                return (
-                  <tr
-                    key={user.id}
-                    className={
-                      !isActive
-                        ? 'user-management__row user-management__row--inactive'
-                        : 'user-management__row'
-                    }
-                  >
-                    <td className="user-management__cell-num">{idx + 1}</td>
-                    <td>
-                      <strong>{user.username}</strong>
-                      {isSelf && <span className="user-management__you"> (you)</span>}
-                    </td>
-                    <td>
-                      <span
-                        className={`user-management__role user-management__role--${user.role.toLowerCase()}`}
-                      >
-                        {user.role}
-                      </span>
-                    </td>
-                    <td>
-                      {user.section ? (
-                        parseSections(user.section)
-                          .map((s) => SECTION_LABELS[s] || s)
-                          .join(', ')
-                      ) : (
-                        <span style={{ color: '#aaa' }}>N/A</span>
-                      )}
-                    </td>
-                    <td>
-                      <span
-                        className={`user-management__status user-management__status--${isActive ? 'active' : 'inactive'}`}
-                      >
-                        {isActive
-                          ? pendingActivation
-                            ? 'Pending activation'
-                            : 'Active'
-                          : 'Disabled'}
-                      </span>
-                    </td>
-                    <td className="user-management__actions">
-                      {pendingActivation && (
-                        <button
-                          type="button"
-                          className="um-btn um-btn--edit"
-                          aria-haspopup="dialog"
-                          disabled={isIssuingCode}
-                          onClick={() => issueAccessCode(user)}
-                        >
-                          Reissue Activation Code
-                        </button>
-                      )}
-                      {isActive && !pendingActivation && (
-                        <button
-                          type="button"
-                          className="um-btn um-btn--edit"
-                          aria-haspopup="dialog"
-                          disabled={isIssuingCode}
-                          onClick={() => {
-                            setFormError('');
-                            setModal({ open: true, mode: 'recovery', user });
-                          }}
-                        >
-                          Recovery Options
-                        </button>
-                      )}
-                      {!pendingActivation && (
-                        <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
-                          Edit
-                        </button>
-                      )}
-                      {!pendingActivation && !isSelf && (
-                        <button
-                          className={`um-btn ${isActive ? 'um-btn--deactivate' : 'um-btn--activate'}`}
-                          onClick={() => handleToggleActive(user)}
-                        >
-                          {isActive ? 'Deactivate' : 'Activate'}
-                        </button>
-                      )}
-                      {!isSelf && (
-                        <button
-                          className="um-btn um-btn--delete"
-                          onClick={() => setDeleteConfirm(user)}
-                        >
-                          Delete
-                        </button>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {activeUsers.map(renderUserRow)}
             </tbody>
+            {deactivatedUsers.length > 0 && (
+              <tbody aria-labelledby="deactivated-accounts-heading">
+                <tr>
+                  <th id="deactivated-accounts-heading" scope="rowgroup" colSpan={6}>
+                    Deactivated Accounts
+                  </th>
+                </tr>
+                {deactivatedUsers.map((user, idx) => renderUserRow(user, activeUsers.length + idx))}
+              </tbody>
+            )}
           </table>
         </div>
       )}
@@ -320,7 +345,9 @@ export default function UserManagement({
                   <p>
                     This code expires 30 minutes after it was issued.
                     {isReactivationCode &&
-                      ' Use it on Activate Account to create a password and set up an authenticator.'}
+                      (modal.user.role === 'VIEWER'
+                        ? ' Use it on Activate Account to create a password.'
+                        : ' Use it on Activate Account to create a password and set up an authenticator.')}
                   </p>
                 ) : (
                   <p>

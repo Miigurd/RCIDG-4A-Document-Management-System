@@ -183,7 +183,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
         // Only reset fromValue if the user hasn't manually chosen something
         fromValue: prev.section !== section ? DEFAULT_FROM[section] : prev.fromValue,
         fromCustom: prev.section !== section ? '' : prev.fromCustom,
-        concernedUnits: prev.section !== section ? DEFAULT_FROM[section] : prev.concernedUnits,
+        concernedUnits: prev.section !== section ? '' : prev.concernedUnits,
         concernedUnitsCustom: prev.section !== section ? '' : prev.concernedUnitsCustom,
         receivedBy: prev.section !== section ? (RECEIVED_BY[section]?.[0] || '') : prev.receivedBy,
       }));
@@ -208,7 +208,6 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
     if (!recordForm.receivedBy) errors.receivedBy = 'Received by is required.';
     if (recordForm.receivedBy === 'User Input' && !recordForm.receivedByCustom.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
     if (recordForm.actionTaken === 'User Input' && !recordForm.actionTakenCustom) errors.actionTaken = 'Please enter a custom action taken value.';
-    if (!recordForm.concernedUnits) errors.concernedUnits = 'Concerned unit is required.';
     if (recordForm.concernedUnits === 'User Input' && !recordForm.concernedUnitsCustom) errors.concernedUnits = 'Please enter a custom concerned unit value.';
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
@@ -271,7 +270,6 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
         ...INITIAL_RECORD,
         section: isMc ? prev.section : (parseSections(currentUser.section)[0] || prev.section),
         fromValue: DEFAULT_FROM[prev.section],
-        concernedUnits: DEFAULT_FROM[prev.section],
       }));
       setFormErrors({});
       setFormErrorMessage('');
@@ -291,8 +289,8 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
 
     const fromInOpts = opts.filter((o) => o !== 'User Input').includes(row.fromValue);
     const receivedInOpts = (RECEIVED_BY[row.section] || []).includes(row.receivedBy);
-    const concernedInOpts = opts.filter((o) => o !== 'User Input').includes(row.concernedUnits);
-    const actionInOpts = knownActions.includes(row.actionTaken);
+    const concernedInOpts = !row.concernedUnits || opts.filter((o) => o !== 'User Input').includes(row.concernedUnits);
+    const actionInOpts = !row.actionTaken || knownActions.includes(row.actionTaken);
     const isDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.targetDate || '');
     const isSentDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.dateSent || '');
     const isReferredDatePattern = /^\d{4}-\d{2}-\d{2}$/.test(row.dateReferred || '');
@@ -308,9 +306,9 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
       referredTo: row.referredTo || '',
       dateReferredMode: row.dateReferred && !isReferredDatePattern ? 'TEXT' : 'DATE',
       dateReferred: row.dateReferred || '',
-      concernedUnits: concernedInOpts ? row.concernedUnits : 'User Input',
+      concernedUnits: concernedInOpts ? (row.concernedUnits || '') : 'User Input',
       concernedUnitsCustom: concernedInOpts ? '' : (row.concernedUnits || ''),
-      actionTaken: actionInOpts ? row.actionTaken : 'User Input',
+      actionTaken: actionInOpts ? (row.actionTaken || '') : 'User Input',
       actionTakenCustom: actionInOpts ? '' : (row.actionTaken || ''),
       targetDateMode: isDatePattern ? 'DATE' : 'TEXT',
       dateSentMode: row.dateSent ? (isSentDatePattern ? 'DATE' : 'TEXT') : 'DATE',
@@ -334,7 +332,6 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
     if (!editForm.receivedBy) errors.receivedBy = 'Received by is required.';
     if (editForm.receivedBy === 'User Input' && !editForm.receivedByCustom) errors.receivedBy = 'Please enter a name for received by.';
     if (editForm.actionTaken === 'User Input' && !editForm.actionTakenCustom) errors.actionTaken = 'Please enter a custom action taken value.';
-    if (!editForm.concernedUnits) errors.concernedUnits = 'Concerned unit is required.';
     if (editForm.concernedUnits === 'User Input' && !editForm.concernedUnitsCustom) errors.concernedUnits = 'Please enter a custom concerned unit value.';
     if (Object.keys(errors).length > 0) {
       setEditFormErrors(errors);
