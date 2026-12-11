@@ -19,7 +19,7 @@ export default function LoginPage({
   handleLogin,
   isLoading,
   signInNotice,
-  onRecoveryCodeSaved,
+  onAccountComplete,
   apiError,
   setApiError,
 }) {
@@ -78,7 +78,10 @@ export default function LoginPage({
               </button>
             </form>
           ) : (
-            <AccountCredentials signInPending={isLoading} onRecoveryCodeSaved={onRecoveryCodeSaved}>
+            <AccountCredentials signInPending={isLoading} onComplete={(mode, enabled) => {
+              backToSignIn();
+              onAccountComplete(mode, enabled);
+            }}>
               <form className="login__form" onSubmit={continueToAuthenticator}>
                 {signInNotice && (
                   <p className="login__success" role="status">

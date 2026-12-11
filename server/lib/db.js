@@ -278,7 +278,6 @@ async function initDb() {
     active_version: 'INTEGER',
     totp_secret: 'TEXT',
     totp_step: 'INTEGER DEFAULT -1 NOT NULL',
-    backup_hash: 'TEXT',
   };
   await securityTransaction(async (query) => {
     const existing = isSqlite ? await query('PRAGMA table_info(users)') : [];
@@ -290,7 +289,7 @@ async function initDb() {
     await query(
       'CREATE TABLE IF NOT EXISTS account_codes (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, purpose TEXT NOT NULL, digest TEXT NOT NULL, expires TEXT NOT NULL)',
     );
-    await query("DELETE FROM account_codes WHERE purpose IN ('reset', 'recover-account')");
+    await query("DELETE FROM account_codes WHERE purpose <> 'activate'");
     await query(
       'CREATE TABLE IF NOT EXISTS login_challenges (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, digest TEXT NOT NULL, expires TEXT NOT NULL, session_version INTEGER NOT NULL)',
     );
@@ -298,17 +297,12 @@ async function initDb() {
       'CREATE TABLE IF NOT EXISTS owner_activation (id INTEGER PRIMARY KEY CHECK (id = 1), user_id INTEGER NOT NULL, operator TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0)',
     );
     await query(
-      'CREATE TABLE IF NOT EXISTS owner_password_reset (id INTEGER PRIMARY KEY CHECK (id = 1), user_id INTEGER NOT NULL, operator TEXT NOT NULL, session_version INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0)',
-    );
-    await query(
       'CREATE TABLE IF NOT EXISTS security_events (actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, occurred TEXT NOT NULL)',
     );
-    const legacy = isSqlite ? existing.some(column => column.name === 'keys_json') : (
-      await query("SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='users' AND column_name='keys_json'")
-    ).length > 0;
-    if (legacy) {
-      await query('UPDATE users SET backup_hash=NULL WHERE totp_secret IS NULL');
-      await query('ALTER TABLE users DROP COLUMN keys_json');
+    for (const column of ['keys_json', 'backup_hash']) {
+      if (isSqlite && !existing.some(entry => entry.name === column)) continue;
+      const modifier = isSqlite ? '' : 'IF EXISTS ';
+      await query('ALTER TABLE users DROP COLUMN ' + modifier + column);
     }
     const pendingEnrollment = await query(
       "UPDATE users SET pending=1, session_version=session_version+1 WHERE pending=0 AND totp_secret IS NULL AND (role='MC' OR password='!') RETURNING username",

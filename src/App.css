@@ -2375,24 +2375,13 @@ textarea:focus {
   width: min(460px, 94vw);
 }
 
-.user-management__recovery-actions {
+.user-management__activation-actions {
   display: grid;
   gap: 10px;
 }
 
-.user-management__recovery-actions p {
+.user-management__activation-actions p {
   margin: 0;
-}
-
-.user-management__recovery-option {
-  display: grid;
-  gap: 5px;
-}
-
-.user-management__recovery-option p {
-  color: var(--text-light);
-  font-size: 13px;
-  line-height: 1.4;
 }
 
 .user-management__access-code {
@@ -2739,7 +2728,6 @@ a {
   text-underline-offset: .2em;
 }
 .account-access .login__form { max-width: 28rem; }
-.account-access__recovery-options p,
 .account-access .login__form > h2 {
   margin: 0;
 }
@@ -2758,27 +2746,10 @@ a {
   max-width: 100%;
   height: auto;
 }
-.account-access__save-code h2,
-.account-access__save-code p {
-  margin: 0;
-}
-
-.account-access__save-code p,
-.account-access__save-code [role="status"] {
+.account-access__help {
+  margin: 8px 0 0;
   color: var(--text-light);
   font-size: 0.875rem;
   line-height: 1.5;
-}
-
-.account-access__save-code input {
-  min-width: 0;
-  font-family: monospace;
-}
-
-.account-access__copy-code {
-  display: grid;
-}
-
-.account-access__copy-code [role="status"]:not(:empty) {
-  margin-bottom: 6px;
+  text-align: center;
 }

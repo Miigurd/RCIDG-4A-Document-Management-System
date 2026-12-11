@@ -58,7 +58,7 @@ async function issue(q, user, purpose, actor) {
 }
 async function reactivate(q, user, actor) {
   await q(
-    "UPDATE users SET password='!',pending=1,totp_secret=NULL,totp_step=-1,backup_hash=NULL,session_version=session_version+1 WHERE id=?",
+    "UPDATE users SET password='!',pending=1,totp_secret=NULL,totp_step=-1,session_version=session_version+1 WHERE id=?",
     [user.id],
   );
   await q('DELETE FROM login_challenges WHERE user_id=?', [user.id]);
@@ -214,21 +214,15 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
       const u = await lockedUser(q, 'id', id);
       if (!active(u)) fail('Account unavailable.');
       const { action } = req.body;
-      if (u.pending && action === undefined && req.body.replaceAuthenticator === undefined) {
+      if (u.pending && Object.keys(req.body).length === 0) {
         return issue(q, u, 'activate', actor.username);
       }
       if (u.pending) fail('This account is pending activation.', 409);
-      if (action === 'reissue-recovery-code') {
-        const code = secret();
-        await q('UPDATE users SET backup_hash=? WHERE id=?', [digest(code), u.id]);
-        await audit(q, actor.username, u.username, 'recovery code reissued');
-        return { code };
-      }
       if (action === 'reactivate') {
         if (u.id === actor.id) fail('Ask another MC to reactivate your account.', 403);
         return { ...(await reactivate(q, u, actor.username)), disconnect: u.id };
       }
-      fail('Choose a recovery action.');
+      fail('Invalid account action.');
     }),
   );
   app.post(
@@ -298,6 +292,47 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
     if (!rows.length) fail('Session expired.', 401);
     return { ok: true };
   }));
+  async function savePassword(q, u, newPassword, action) {
+    await q('UPDATE users SET password=?,session_version=session_version+1 WHERE id=?', [
+      await password(newPassword),
+      u.id,
+    ]);
+    await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
+    await q('DELETE FROM login_challenges WHERE user_id=?', [u.id]);
+    await audit(q, u.username, u.username, action);
+    return { ok: true, disconnect: u.id };
+  }
+  app.post(
+    '/auth/reset',
+    limiter,
+    route(async (q, req) => {
+      const { username, totpCode, password: newPassword } = req.body;
+      const u = await lockedUser(q, 'username', String(username || '').trim());
+      if (!enabled(u) || u.role === 'VIEWER' || !u.totp_secret)
+        fail('Invalid or already used authenticator code.', 403);
+      await verifyAuthenticator(q, u, totpCode);
+      return savePassword(q, u, newPassword, 'password reset');
+    }),
+  );
+  app.post(
+    '/auth/replace-authenticator',
+    limiter,
+    route(async (q, req) => {
+      const { username, currentPassword, enrollment, totpCode } = req.body;
+      const u = await verifyPassword(q, { username, password: currentPassword });
+      if (u.role === 'VIEWER') fail('Viewer accounts use password-only sign-in.', 403);
+      const context = ['replace-authenticator', u.id, u.session_version].join(':');
+      if (!enrollment) return totp.enrollment(u.username, context);
+      const { sealedSecret, step } = confirmEnrollment(u, context, enrollment, totpCode);
+      await q(
+        'UPDATE users SET totp_secret=?,totp_step=?,session_version=session_version+1 WHERE id=?',
+        [sealedSecret, step, u.id],
+      );
+      await q('DELETE FROM login_challenges WHERE user_id=?', [u.id]);
+      await audit(q, u.username, u.username, 'authenticator replaced');
+      return { ok: true, disconnect: u.id };
+    }),
+  );
   app.post(
     '/auth/change-password',
     auth,
@@ -306,13 +341,7 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
       const u = await current(q, req);
       await verifyCurrentPassword(u, req.body.currentPassword);
       if (u.totp_secret) await verifyAuthenticator(q, u, req.body.totpCode);
-      await q('UPDATE users SET password=?,session_version=session_version+1 WHERE id=?', [
-        await password(req.body.password),
-        u.id,
-      ]);
-      await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
-      await audit(q, u.username, u.username, 'password changed');
-      return { ok: true, disconnect: u.id };
+      return savePassword(q, u, req.body.password, 'password changed');
     }),
   );
   app.post(
@@ -347,131 +376,48 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
       return { ok: true, disconnect: u.id };
     }),
   );
-  for (const purpose of ['activate', 'reset', 'replace-authenticator']) {
-    app.post(
-      '/auth/' + purpose,
-      limiter,
-      route(async (q, req) => {
-        const { username, code, totpCode, enrollment, currentPassword } = req.body;
-        const u = await lockedUser(q, 'username', String(username || '').trim());
-        const codeHash = typeof code === 'string' ? digest(code.trim()) : '';
-        if (!active(u)) fail('Invalid or expired code.');
-        const backup = Boolean(codeHash && codeHash === u.backup_hash);
-        const replacing = purpose === 'replace-authenticator';
-        const activating = purpose === 'activate';
-        const skipAuthenticator = req.body.skipAuthenticator === true;
-        const [ticket] = replacing
-          ? []
-          : await q(
-              'SELECT * FROM account_codes WHERE user_id=? AND digest=? AND purpose=? AND expires>?',
-              [u.id, codeHash, activating ? 'activate' : 'owner-password-reset', new Date().toISOString()],
-            );
-        const oneTimeReset = ticket?.purpose === 'owner-password-reset';
-        const retiredPasswordRecovery =
-          purpose === 'reset' &&
-          u.password === '!' &&
-          Boolean(u.totp_secret) &&
-          (backup || oneTimeReset);
-        if (Boolean(u.pending) !== activating && !retiredPasswordRecovery)
-          fail('Invalid or expired code.');
-        let ownerReset;
-        if (oneTimeReset) {
-          [ownerReset] = await q(
-            'SELECT operator FROM owner_password_reset WHERE id=1 AND user_id=? AND session_version=? AND completed=0',
-            [u.id, u.session_version],
-          );
-          if (
-            !ownerReset ||
-            !retiredPasswordRecovery ||
-            !u.pending ||
-            u.username !== 'admin' ||
-            u.role !== 'MC'
-          ) {
-            fail('Invalid or expired code.');
-          }
+  app.post(
+    '/auth/activate',
+    limiter,
+    route(async (q, req) => {
+      const { username, code, totpCode, enrollment, password: newPassword } = req.body;
+      const u = await lockedUser(q, 'username', String(username || '').trim());
+      if (!active(u) || !u.pending || typeof code !== 'string') fail('Invalid or expired code.');
+      const codeHash = digest(code.trim());
+      const [ticket] = await q(
+        "SELECT expires FROM account_codes WHERE user_id=? AND digest=? AND purpose='activate' AND expires>?",
+        [u.id, codeHash, new Date().toISOString()],
+      );
+      if (!ticket) fail('Invalid or expired code.');
+      const canSkipAuthenticator = u.role !== 'MC';
+      const skipAuthenticator = req.body.skipAuthenticator === true;
+      if (skipAuthenticator && !canSkipAuthenticator) fail('Authenticator setup is required.', 403);
+      validatePassword(newPassword);
+      let sealedSecret = null;
+      let step = -1;
+      if (u.role !== 'VIEWER' && !skipAuthenticator) {
+        const context = ['enroll', u.id, u.session_version, 'activate', codeHash, ticket.expires].join(':');
+        if (!enrollment) {
+          return { ...(await totp.enrollment(u.username, context)), canSkipAuthenticator };
         }
-        if (replacing) {
-          if (
-            !backup ||
-            typeof currentPassword !== 'string' ||
-            !(await bcrypt.compare(currentPassword, u.password))
-          ) {
-            fail('Invalid password or recovery code.', 403);
-          }
-        } else if (!ticket && !(purpose === 'reset' && backup)) {
-          fail('Invalid or expired code.');
-        }
-
-        const canSkipAuthenticator = activating && u.role !== 'MC';
-        if (skipAuthenticator && !canSkipAuthenticator)
-          fail('Authenticator setup is required.', 403);
-        if (!replacing) validatePassword(req.body.password);
-        let sealedSecret = u.totp_secret;
-        let step;
-        if ((activating && u.role === 'VIEWER') || skipAuthenticator) {
-          sealedSecret = null;
-          step = -1;
-        } else if (purpose !== 'reset') {
-          const context = [
-            'enroll',
-            u.id,
-            u.session_version,
-            purpose,
-            codeHash,
-            ticket?.expires || 'backup',
-          ].join(':');
-          if (!enrollment) {
-            return {
-              ...(await totp.enrollment(u.username, context)),
-              canSkipAuthenticator,
-            };
-          }
-          ({ sealedSecret, step } = confirmEnrollment(u, context, enrollment, totpCode));
-        } else {
-          if (!u.totp_secret) fail('Contact MC to reactivate your account.', 403);
-          await verifyAuthenticator(q, u, totpCode);
-        }
-
-        const backupCode = secret();
-        await q(
-          'UPDATE users SET password=?, pending=0, totp_secret=?, totp_step=COALESCE(?,totp_step), backup_hash=?,session_version=session_version+1 WHERE id=?',
-          [
-            replacing ? u.password : await password(req.body.password),
-            sealedSecret,
-            step ?? null,
-            digest(backupCode),
-            u.id,
-          ],
-        );
-        await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
-        await q('DELETE FROM login_challenges WHERE user_id=?', [u.id]);
-        if (ownerReset) {
-          await q('UPDATE owner_password_reset SET completed=1 WHERE id=1');
-          await audit(
-            q,
-            ownerReset.operator,
-            u.username,
-            'one-time owner password reset completed',
-          );
-        }
-        await audit(q, u.username, u.username, purpose + ' completed');
-        if (activating) {
-          const [ownerActivation] = await q(
-            'UPDATE owner_activation SET completed=1 WHERE user_id=? AND completed=0 RETURNING operator',
-            [u.id],
-          );
-          if (ownerActivation) {
-            await audit(
-              q,
-              ownerActivation.operator,
-              u.username,
-              'one-time owner activation completed',
-            );
-          }
-        }
-        return { ok: true, backupCode, authenticatorEnabled: Boolean(sealedSecret), disconnect: u.id };
-      }),
-    );
-  }
+        ({ sealedSecret, step } = confirmEnrollment(u, context, enrollment, totpCode));
+      }
+      await q(
+        'UPDATE users SET password=?, pending=0, totp_secret=?, totp_step=?, session_version=session_version+1 WHERE id=?',
+        [await password(newPassword), sealedSecret, step, u.id],
+      );
+      await q('DELETE FROM account_codes WHERE user_id=?', [u.id]);
+      await q('DELETE FROM login_challenges WHERE user_id=?', [u.id]);
+      await audit(q, u.username, u.username, 'activate completed');
+      const [ownerActivation] = await q(
+        'UPDATE owner_activation SET completed=1 WHERE user_id=? AND completed=0 RETURNING operator',
+        [u.id],
+      );
+      if (ownerActivation) {
+        await audit(q, ownerActivation.operator, u.username, 'one-time owner activation completed');
+      }
+      return { ok: true, authenticatorEnabled: Boolean(sealedSecret), disconnect: u.id };
+    }),
+  );
 }
 module.exports = { install, issue, reactivate, audit, active, enabled, canSignIn, sessionActive, lockedUser, summary };

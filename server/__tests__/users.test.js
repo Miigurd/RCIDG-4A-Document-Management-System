@@ -105,8 +105,7 @@ describe('account management', () => {
         post('/auth/activate', completion),
       ]);
       expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
-      const backupCode = results.find((r) => r.status === 200).body.backupCode;
-      expect(backupCode).toBeTruthy();
+      expect(results.find(r => r.status === 200).body).toEqual({ ok: true, authenticatorEnabled: true });
       enrolled.set(username, setup.setupKey);
       expect((await post('/auth/login', { ...fields, totpCode: completion.totpCode })).status).toBe(
         403,
@@ -119,13 +118,6 @@ describe('account management', () => {
       expect(token).toBeTruthy();
       if (role === 'MC') return;
       expect((await post('/users', { username: 'other', role: 'MC' }, token)).status).toBe(403);
-      const reset = { ...fields, code: backupCode, totpCode: nextCode(username) };
-      expect((await post('/auth/reset', { ...reset, totpCode: '' })).status).toBe(403);
-      const { status, body } = await post('/auth/reset', reset);
-      expect(status).toBe(200);
-      expect(body.backupCode).toBeTruthy();
-      expect(body.backupCode).not.toBe(backupCode);
-      expect((await post('/auth/reset', reset)).status).toBe(400);
     },
   );
   test.each(['MC', 'SECTION'])(
@@ -175,7 +167,6 @@ describe('account management', () => {
       username, password, code: invite.code, skipAuthenticator: true,
     });
     expect(activated.status).toBe(200);
-    const initial = await db.getUserById(invite.user.id);
     const { body: login } = await post('/auth/login/start', { username, password });
     expect(login.token).toBeTruthy();
 
@@ -204,7 +195,7 @@ describe('account management', () => {
     expect((await post(url, { ...disable, totpCode: nextCode(username) }, enrolledLogin.token)).status).toBe(200);
     expect((await post('/auth/refresh', {}, enrolledLogin.token)).status).toBe(401);
     expect(await db.getUserById(invite.user.id)).toMatchObject({
-      totp_secret: null, totp_step: -1, pending: 0, backup_hash: initial.backup_hash,
+      totp_secret: null, totp_step: -1, pending: 0,
     });
     const { body: afterDisable } = await post('/auth/login/start', { username, password });
     expect(afterDisable.token).toBeTruthy();
@@ -239,18 +230,13 @@ describe('account management', () => {
       ? initial
       : await post('/auth/activate', { ...activation, skipAuthenticator: true });
     expect(activated.status).toBe(200);
-    expect(activated.body).toMatchObject({ backupCode: expect.any(String), authenticatorEnabled: false });
+    expect(activated.body).toMatchObject({ ok: true, authenticatorEnabled: false });
     expect((await post('/auth/activate', { ...activation, skipAuthenticator: true })).status).toBe(400);
     expect((await post('/auth/login/start', { username, password: 'wrong' })).status).toBe(401);
     const { body: login } = await post('/auth/login/start', { username, password });
     expect(login.user).toMatchObject({ role, authenticatorEnabled: false });
     expect(login.challenge).toBeUndefined();
     expect((await post('/auth/refresh', {}, login.token)).status).toBe(200);
-    const reset = await post('/auth/reset', {
-      username, code: activated.body.backupCode, password: password + '2',
-    });
-    expect(reset.status).toBe(403);
-    expect(reset.body.error).toMatch(/Contact MC/);
     const newPassword = password + '2';
     const changed = await post('/auth/change-password', { currentPassword: password, password: newPassword }, login.token);
     expect(changed.status).toBe(200);
@@ -258,17 +244,7 @@ describe('account management', () => {
     const signedIn = await post('/auth/login/start', { username, password: newPassword });
     expect(signedIn.body.token).toBeTruthy();
 
-    if (role === 'SECTION') {
-      const enroll = { username, currentPassword: newPassword, code: activated.body.backupCode };
-      const { body: replacement } = await post('/auth/replace-authenticator', enroll);
-      expect(replacement.enrollment).toBeTruthy();
-      const result = await post('/auth/replace-authenticator', {
-        ...enroll, enrollment: replacement.enrollment, totpCode: testCode(replacement.setupKey),
-      });
-      expect(result.body).toMatchObject({ authenticatorEnabled: true, backupCode: expect.any(String) });
-      expect((await post('/auth/refresh', {}, signedIn.body.token)).status).toBe(401);
-      expect((await post('/auth/login/start', { username, password: newPassword })).body.challenge).toBeTruthy();
-    } else {
+    if (role === 'VIEWER') {
       const promoted = await request(app).put('/users/' + invite.user.id)
         .set('Authorization', 'Bearer ' + mc).send({ role: 'MC' });
       expect(promoted.body.user).toMatchObject({ role: 'MC', pending: 1, authenticatorEnabled: false });
@@ -310,90 +286,36 @@ describe('account management', () => {
       (await post('/auth/activate', { username: 'expired', code: inv.body.code, password })).status,
     ).toBe(400);
   });
-  test('a user can replace an authenticator using their password and one saved recovery code', async () => {
-    const username = 'lost-phone';
-    const { body: invite } = await post('/users', { username, role: 'SECTION', section: 'INVES' }, mc);
-    const fields = { username, code: invite.code, password };
+  test.each(['MC', 'SECTION'])('%s can reset with an authenticator and replace it with a password', async role => {
+    const username = 'recover-' + role;
+    const { body: invite } = await post('/users', { username, role, section: 'INVES' }, mc);
+    const fields = { username, password, code: invite.code };
     const { body: setup } = await post('/auth/activate', fields);
-    const confirmed = await post('/auth/activate', {
-      ...fields,
-      enrollment: setup.enrollment,
-      totpCode: testCode(setup.setupKey),
-    });
-    expect(confirmed.status).toBe(200);
     enrolled.set(username, setup.setupKey);
-    const login = await post('/auth/login', { username, password, totpCode: nextCode(username) });
-    const replace = { username, currentPassword: password, code: confirmed.body.backupCode };
-    expect(
-      (await post('/auth/replace-authenticator', { ...replace, currentPassword: 'wrong' })).status,
-    ).toBe(403);
-    const { body: newSetup } = await post('/auth/replace-authenticator', replace);
-    const done = await post('/auth/replace-authenticator', {
-      ...replace,
-      enrollment: newSetup.enrollment,
-      totpCode: testCode(newSetup.setupKey),
-    });
-    expect(done.status).toBe(200);
-    expect(done.body.backupCode).not.toBe(confirmed.body.backupCode);
-    expect((await post('/auth/replace-authenticator', replace)).status).toBe(403);
-    expect((await post('/auth/refresh', {}, login.body.token)).status).toBe(401);
-    enrolled.set(username, newSetup.setupKey);
-    expect(
-      (await post('/auth/login', { username, password, totpCode: nextCode(username) })).status,
-    ).toBe(200);
+    const activation = { ...fields, enrollment: setup.enrollment, totpCode: testCode(setup.setupKey) };
+    expect((await post('/auth/activate', activation)).status).toBe(200);
+    const reset = { username, password: password + '2', totpCode: activation.totpCode };
+    expect((await post('/auth/reset', reset)).status).toBe(403);
+    reset.totpCode = nextCode(username);
+    expect((await post('/auth/reset', reset)).body).toEqual({ ok: true });
+    expect((await post('/auth/reset', reset)).status).toBe(403);
+    const replace = (fields) => post('/auth/replace-authenticator', fields);
+    expect((await replace({ username, currentPassword: password })).status).toBe(401);
+    const credentials = { username, currentPassword: reset.password };
+    const { body: replacement } = await replace(credentials);
+    const confirmation = { ...credentials, enrollment: replacement.enrollment, totpCode: 'bad' };
+    const before = await db.getUserById(invite.user.id);
+    expect((await replace(confirmation)).status).toBe(403);
+    expect((await db.getUserById(invite.user.id)).totp_secret).toBe(before.totp_secret);
+    confirmation.totpCode = testCode(replacement.setupKey);
+    expect((await replace(confirmation)).body).toEqual({ ok: true });
+    expect((await replace(confirmation)).status).toBe(400);
+    enrolled.set(username, replacement.setupKey);
+    expect((await post('/auth/login', { username, password: reset.password, totpCode: nextCode(username) })).status).toBe(200);
   });
-  test.each(['replace-authenticator', 'reset'])('reissued saved codes work for %s and replace the previous code', async (purpose) => {
-    const username = 'reissue-' + purpose;
-    const { body: invite } = await post('/users', { username, role: 'MC' }, mc);
-    const fields = { username, code: invite.code, password };
-    const { body: setup } = await post('/auth/activate', fields);
-    const activated = await post('/auth/activate', {
-      ...fields,
-      enrollment: setup.enrollment,
-      totpCode: testCode(setup.setupKey),
-    });
-    expect(activated.status).toBe(200);
-    const original = await db.getUserById(invite.user.id);
-    const reissued = await post('/users/' + invite.user.id + '/code', { action: 'reissue-recovery-code' }, mc);
-    expect(reissued.status).toBe(200);
-    expect(reissued.body).toEqual({ code: expect.any(String) });
-    expect(await db.getUserById(invite.user.id)).toMatchObject({
-      password: original.password,
-      totp_secret: original.totp_secret,
-      session_version: original.session_version,
-    });
-    const url = '/auth/' + purpose;
-    enrolled.set(username, setup.setupKey);
-    const newPassword = password + '1';
-    const attempt = { username, currentPassword: password, password: newPassword, totpCode: nextCode(username) };
-    expect((await post(url, { ...attempt, code: activated.body.backupCode })).status).toBeGreaterThanOrEqual(400);
-    const fieldsWithCode = { ...attempt, code: reissued.body.code };
-    let completion = fieldsWithCode;
-    if (purpose === 'replace-authenticator') {
-      const replacement = await post(url, fieldsWithCode);
-      expect(replacement.body.enrollment).toBeTruthy();
-      completion = {
-        ...fieldsWithCode,
-        enrollment: replacement.body.enrollment,
-        totpCode: testCode(replacement.body.setupKey),
-      };
-      enrolled.set(username, replacement.body.setupKey);
-    }
-    const done = await post(url, completion);
-    expect(done.status).toBe(200);
-    expect(done.body.backupCode).toBeTruthy();
-    expect(done.body.backupCode).not.toBe(reissued.body.code);
-    expect((await post(url, completion)).status).toBeGreaterThanOrEqual(400);
-    const stored = await db.getUserById(invite.user.id);
-    if (purpose === 'reset') expect(stored.totp_secret).toBe(original.totp_secret);
-    else expect(stored.password).toBe(original.password);
-    expect(
-      (await post('/auth/login', {
-        username,
-        password: purpose === 'reset' ? newPassword : password,
-        totpCode: nextCode(username),
-      })).status,
-    ).toBe(200);
+  test('retired code reissue action is unavailable', async () => {
+    const user = await db.getUserByUsername('admin');
+    expect((await post('/users/' + user.id + '/code', { action: 'reissue-recovery-code' }, mc)).status).toBe(400);
   });
   test.each(['MC', 'SECTION'])('MC can reactivate an existing %s with the standard activation flow', async (role) => {
     const username = 'reactivate-' + role;
@@ -413,10 +335,9 @@ describe('account management', () => {
     const reactivation = await post(url, { action: 'reactivate' }, mc);
     expect(reactivation.status).toBe(200);
     expect(await db.getUserById(invite.user.id)).toMatchObject({
-      pending: 1, password: '!', totp_secret: null, totp_step: -1, backup_hash: null,
+      pending: 1, password: '!', totp_secret: null, totp_step: -1,
     });
     expect((await post('/auth/refresh', {}, session.token)).status).toBe(401);
-    expect((await post('/auth/reset', { ...fields, code: initial.body.backupCode })).status).toBe(400);
     expect((await post('/auth/login', { username, ...challenge, totpCode: nextCode(username) })).status).toBe(401);
 
     const newFields = { username, code: reactivation.body.code, password: password + '2' };
@@ -427,8 +348,7 @@ describe('account management', () => {
     };
     const done = await post('/auth/activate', completion);
     expect(done.status).toBe(200);
-    expect(done.body.backupCode).toEqual(expect.any(String));
-    expect(done.body.backupCode).not.toBe(initial.body.backupCode);
+    expect(done.body).toEqual({ ok: true, authenticatorEnabled: true });
     expect((await post('/auth/activate', completion)).status).toBe(400);
     expect((await post('/auth/login/start', { username, password })).status).toBe(401);
     enrolled.set(username, replacement.setupKey);
@@ -551,83 +471,8 @@ describe('account management', () => {
     enrolled.set('admin', start.body.setupKey);
   });
 
-  test('the authorized owner can repair the retired admin password once with the existing authenticator', async () => {
-    const { performAction } = require('../scripts/account-officer');
-    const { audit } = require('../lib/accountSecurity');
-    const admin = await db.getUserByUsername('admin');
-    const approve = (operator = 'system owner', username = 'admin') =>
-      performAction('owner-password-reset', username, 'incident-01', operator);
-    await expect(approve('system owner', 'NUP San Pedro')).rejects.toThrow(/limited/);
-    await expect(approve()).rejects.toThrow(/retired admin password/);
-
-    await db.securityTransaction(async (q) => {
-      await q(
-        "UPDATE users SET password='!',pending=1,session_version=session_version+1 WHERE id=?",
-        [admin.id],
-      );
-      await audit(q, 'system', 'admin', 'default password retired');
-    });
-    await expect(approve('another officer')).rejects.toThrow(/audited owner activation/);
-    const { code } = await approve();
-    await expect(approve()).rejects.toThrow(/valid code/);
-    const data = { username: 'admin', code, password: 'Fresh password test' };
-    expect((await post('/auth/reset', data)).status).toBe(403);
-    const result = await post('/auth/reset', { ...data, totpCode: nextCode('admin') });
-    expect(result.status).toBe(200);
-    expect(result.body.backupCode).toBeTruthy();
-    expect(await db.getUserById(admin.id)).toMatchObject({
-      pending: 0,
-      totp_secret: admin.totp_secret,
-    });
-    expect((await post('/auth/reset', { ...data, totpCode: nextCode('admin') })).status).toBe(400);
-    const [record] = await db.securityTransaction((q) =>
-      q('SELECT completed FROM owner_password_reset WHERE id=1'),
-    );
-    expect(record.completed).toBe(1);
-    const [event] = await db.securityTransaction((q) =>
-      q('SELECT actor FROM security_events WHERE subject=? AND action=?', [
-        'admin',
-        'one-time owner password reset completed',
-      ]),
-    );
-    expect(event.actor).toBe('system owner');
-  });
-  test('a user whose shipped password is retired can recover with their saved code and authenticator', async () => {
-    const crypto = require('node:crypto');
-    const username = 'NUP San Pedro';
-    const user = await db.getUserByUsername(username);
-    const seed = crypto.randomBytes(20);
-    const code = crypto.randomBytes(24).toString('base64url');
-    const backupHash = crypto.createHash('sha256').update(code).digest('hex');
-    const sealed = totp.seal(seed.toString('base64'), 'user:' + user.id);
-    const disabledUser = await db.getUserByUsername('NUP Joyce');
-    await db.updateUser(disabledUser.id, { isActive: false });
-    await db.securityTransaction((q) =>
-      q('UPDATE users SET totp_secret=?,backup_hash=? WHERE id=?', [sealed, backupHash, user.id]),
-    );
-    await require('../lib/seedUsers').retireDefaultPasswords();
-    expect(await db.getUserById(user.id)).toMatchObject({ pending: 1, password: '!' });
-    const disabled = await db.getUserById(disabledUser.id);
-    expect(disabled).toMatchObject({ pending: 1, password: '!' });
-    expect(Boolean(disabled.isActive)).toBe(false);
-    expect(disabled.session_version).toBeGreaterThan(disabledUser.session_version);
-    expect((await post('/auth/login/start', { username, password: 'password' })).status).toBe(401);
-
-    const payload = { username, code, password, totpCode: totp.codeAt(seed, totp.counter()) };
-    expect((await post('/auth/reset', { ...payload, code: 'wrong' })).status).toBe(400);
-    expect((await post('/auth/reset', { ...payload, totpCode: '' })).status).toBe(403);
-    const recovered = await post('/auth/reset', payload);
-    expect(recovered.status).toBe(200);
-    expect(recovered.body.backupCode).toBeTruthy();
-    expect(recovered.body.backupCode).not.toBe(code);
-    expect(await db.getUserById(user.id)).toMatchObject({ pending: 0, totp_secret: sealed });
-    expect((await post('/auth/reset', payload)).status).toBe(400);
-    expect((await post('/auth/login/start', { username, password })).body.challenge).toBeTruthy();
-  });
-
   test('the system owner can reactivate the last MC with an audited, expiring activation code', async () => {
     const { performAction } = require('../scripts/account-officer');
-    const crypto = require('node:crypto');
     const authorize = (username) => performAction('owner-reactivate', username, 'lockout-01', 'system owner');
     await expect(authorize('NUP San Pedro')).rejects.toThrow('An enabled MC account is required.');
     const username = 'admin';
@@ -659,7 +504,6 @@ describe('account management', () => {
       ...fields, enrollment: start.enrollment, totpCode: testCode(start.setupKey),
     });
     expect(result.status).toBe(200);
-    expect((await db.getUserById(original.id)).backup_hash)
-      .toBe(crypto.createHash('sha256').update(result.body.backupCode).digest('hex'));
+    expect(result.body).toEqual({ ok: true, authenticatorEnabled: true });
   });
 });

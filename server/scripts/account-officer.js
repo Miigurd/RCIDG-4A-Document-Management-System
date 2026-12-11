@@ -3,7 +3,7 @@ require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
 const { db, initDb, isSqlite } = require('../lib/db');
 const { issue, reactivate, audit, lockedUser, active } = require('../lib/accountSecurity');
 const os = require('node:os');
-const ownerActions = ['owner-activate', 'owner-password-reset', 'owner-reactivate'];
+const ownerActions = ['owner-activate', 'owner-reactivate'];
 async function main() {
   const [action, username, reference] = process.argv.slice(2);
   if (
@@ -12,7 +12,7 @@ async function main() {
     !['bootstrap', ...ownerActions].includes(action)
   )
     throw Error(
-      'Usage: node server/scripts/account-officer.js bootstrap|owner-activate|owner-password-reset|owner-reactivate username case-reference',
+      'Usage: node server/scripts/account-officer.js bootstrap|owner-activate|owner-reactivate username case-reference',
     );
   const operator =
     process.platform === 'win32'
@@ -54,60 +54,6 @@ async function performAction(action, username, reference, operator) {
       if (ticket) throw Error('A valid activation code has already been issued.');
       await audit(q, operator, u.username, 'owner reactivation approved: ' + reference);
       return reactivate(q, u, operator);
-    }
-    if (action === 'owner-password-reset') {
-      if (username !== 'admin')
-        throw Error('Owner password reset is limited to the existing admin account.');
-      const admin = await lockedUser(q, 'username', username);
-      if (
-        !active(admin) ||
-        admin.role !== 'MC' ||
-        !admin.pending ||
-        admin.password !== '!' ||
-        !admin.totp_secret
-      ) {
-        throw Error(
-          'This reset requires the retired admin password and an enrolled authenticator.',
-        );
-      }
-      const [previousActivation] = await q(
-        'SELECT user_id FROM owner_activation WHERE id=1 AND user_id=? AND operator=? AND completed=1',
-        [admin.id, operator],
-      );
-      const [retired] = await q(
-        "SELECT subject FROM security_events WHERE subject=? AND action='default password retired' LIMIT 1",
-        [username],
-      );
-      if (!previousActivation || !retired)
-        throw Error('The audited owner activation and password retirement are required.');
-      const availableMc = await q(
-        "SELECT * FROM users WHERE role='MC' AND pending=0 AND totp_secret IS NOT NULL",
-      );
-      if (availableMc.some(active))
-        throw Error('The one-time lockout reset is only available when no MC can sign in.');
-      const [record] = await q('SELECT * FROM owner_password_reset WHERE id=1');
-      if (
-        record &&
-        (record.completed ||
-          record.user_id !== admin.id ||
-          record.operator !== operator ||
-          record.session_version !== admin.session_version)
-      ) {
-        throw Error('The one-time owner password reset is unavailable.');
-      }
-      const [existingCode] = await q(
-        'SELECT user_id FROM account_codes WHERE user_id=? AND expires>?',
-        [admin.id, new Date().toISOString()],
-      );
-      if (existingCode) throw Error('A valid code already exists for admin.');
-      if (!record) {
-        await q(
-          'INSERT INTO owner_password_reset(id,user_id,operator,session_version) VALUES(1,?,?,?)',
-          [admin.id, operator, admin.session_version],
-        );
-      }
-      await audit(q, operator, username, 'one-time owner password reset approved: ' + reference);
-      return issue(q, admin, 'owner-password-reset', operator);
     }
     if (action === 'owner-activate') {
       if (username !== 'admin')

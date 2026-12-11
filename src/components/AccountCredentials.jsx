@@ -1,28 +1,17 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { credentialRequest } from '../accountCredentials';
-import { copyCode } from '../utils';
 import AuthenticatorCode from './AuthenticatorCode';
 import AuthenticatorSetup from './AuthenticatorSetup';
 import { CurrentPasswordField, NewPasswordFields } from './PasswordFields';
 
-function focusHeading(heading) {
-  heading?.focus();
-}
-
-export default function AccountCredentials({ children, signInPending, onRecoveryCodeSaved }) {
+export default function AccountCredentials({ children, signInPending, onComplete }) {
   const [mode, setMode] = useState('');
+  const activating = mode === 'activate';
+  const replacing = mode === 'replace-authenticator';
+  const resetting = mode === 'reset';
   const [error, setError] = useState('');
-  const [backupCode, setBackupCode] = useState('');
-  const [authenticatorEnabled, setAuthenticatorEnabled] = useState(true);
-  const [copyMessage, setCopyMessage] = useState('');
-  const [confirmingSavedCode, setConfirmingSavedCode] = useState(false);
-  const codeInput = useRef(null);
   const [setup, setSetup] = useState(null);
   const [busy, setBusy] = useState(false);
-  const replacing = mode === 'replace-authenticator';
-  const choosingRecovery = mode === 'recovery-options';
-  const recovering = replacing || mode === 'reset';
-  const enrolling = mode === 'activate' || replacing;
   const choosingAuthenticator = setup?.canSkipAuthenticator && !setup.showAuthenticator;
 
   function open(value) {
@@ -51,9 +40,8 @@ export default function AccountCredentials({ children, signInPending, onRecovery
         setSetup({ ...result, fields });
         return;
       }
-      setSetup(null);
-      setAuthenticatorEnabled(result.authenticatorEnabled !== false);
-      setBackupCode(result.backupCode);
+      open('');
+      onComplete(mode, result.authenticatorEnabled);
     } catch (error) {
       setError(error.message);
     } finally {
@@ -61,106 +49,35 @@ export default function AccountCredentials({ children, signInPending, onRecovery
     }
   }
 
-  if (confirmingSavedCode) {
-    return (
-      <section
-        key="confirm-recovery-code"
-        className="login__form account-access__save-code"
-        aria-labelledby="confirm-recovery-code"
-      >
-        <h2 id="confirm-recovery-code" ref={focusHeading} tabIndex={-1}>
-          Did You Save Your Recovery Code?
-        </h2>
-        <p>Save the code somewhere private. Once you return to sign-in, you can’t view it again.</p>
-        <button type="button" onClick={() => setConfirmingSavedCode(false)}>
-          Back to Recovery Code
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setBackupCode('');
-            setCopyMessage('');
-            setConfirmingSavedCode(false);
-            open('');
-            onRecoveryCodeSaved(mode, authenticatorEnabled);
-          }}
-        >
-          I’ve Saved My Code
-        </button>
-      </section>
-    );
-  }
-
-  if (backupCode) {
-    return (
-      <section className="login__form account-access__save-code" aria-labelledby="save-recovery-code">
-        <h2 id="save-recovery-code" ref={focusHeading} tabIndex={-1}>
-          Save Your Recovery Code
-        </h2>
-        <p>
-          Store this single-use code somewhere private. It stays valid until you use it, replace it,
-          or reactivate your account.
-        </p>
-        <label>
-          Recovery Code
-          <input ref={codeInput} value={backupCode} readOnly autoComplete="off" spellCheck={false} />
-        </label>
-        <div className="account-access__copy-code">
-          <span role="status">{copyMessage}</span>
-          <button
-            type="button"
-            onClick={async () => {
-              const input = codeInput.current;
-              const message = await copyCode(input);
-              if (codeInput.current === input) setCopyMessage(message);
-            }}
-          >
-            Copy Code
-          </button>
-        </div>
-        {authenticatorEnabled && <p>Use a fresh authenticator code when you sign in.</p>}
-        <button type="button" onClick={() => setConfirmingSavedCode(true)}>
-          Continue to Sign-In
-        </button>
-      </section>
-    );
-  }
-
   return (
     <>
       {!mode && children}
       <section className="account-access" aria-label="Account Access">
-        {!mode && (
+        {!mode ? (
           <>
             <button type="button" disabled={signInPending} onClick={() => open('activate')}>
               Activate Account
             </button>
-            <button type="button" disabled={signInPending} onClick={() => open('recovery-options')}>
+            <button type="button" disabled={signInPending} onClick={() => open('options')}>
               Recover Account
             </button>
           </>
-        )}
-        {choosingRecovery && (
-          <div className="login__form account-access__recovery-options">
-            <p>
-              Resetting your password requires an authenticator. Contact MC if you lost your
-              recovery code or forgot your password and can’t use an authenticator.
+        ) : mode === 'options' ? (
+          <div className="login__form">
+            <p className="account-access__help">
+              Use your authenticator to reset your password, or your password to set up a new
+              authenticator. If you have neither, contact MC to reactivate your account.
             </p>
-            <button type="button" onClick={() => open('reset')}>
-              Reset Password
-            </button>
+            <button type="button" onClick={() => open('reset')}>Reset Password</button>
             <button type="button" onClick={() => open('replace-authenticator')}>
               Set Up or Replace Authenticator
             </button>
-            <button type="button" onClick={() => open('')}>
-              Back to Sign-In
-            </button>
+            <button type="button" onClick={() => open('')}>Back to Sign-In</button>
           </div>
-        )}
-        {mode && !choosingRecovery && (
-          <form className="login__form" key={setup ? mode + '-setup' : mode} onSubmit={submit}>
-            {recovering && !setup && (
-              <h2>{replacing ? 'Set Up or Replace Authenticator' : 'Reset Password'}</h2>
+        ) : (
+          <form className="login__form" key={setup ? 'setup' : mode} onSubmit={submit}>
+            {!activating && !setup && (
+              <h2>{resetting ? 'Reset Password' : 'Set Up or Replace Authenticator'}</h2>
             )}
             {error && (
               <div className="form-panel__error" role="alert">
@@ -173,14 +90,15 @@ export default function AccountCredentials({ children, signInPending, onRecovery
                   Username
                   <input name="username" autoComplete="username" required />
                 </label>
-                <label>
-                  {recovering ? 'Recovery Code' : 'Activation Code'}
-                  <input name="code" autoComplete="off" required />
-                </label>
+                {activating && (
+                  <label>
+                    Activation Code
+                    <input name="code" autoComplete="off" required />
+                  </label>
+                )}
+                {replacing ? <CurrentPasswordField /> : <NewPasswordFields />}
               </>
             )}
-            {!setup && replacing && <CurrentPasswordField />}
-            {!setup && !replacing && <NewPasswordFields />}
             {choosingAuthenticator ? (
               <>
                 <h2>Use an authenticator?</h2>
@@ -196,13 +114,10 @@ export default function AccountCredentials({ children, signInPending, onRecovery
             ) : (
               <>
                 {setup && <AuthenticatorSetup qrCode={setup.qrCode} setupKey={setup.setupKey} />}
-                {(!enrolling || setup) && <AuthenticatorCode />}
+                {(setup || resetting) && <AuthenticatorCode />}
                 <button disabled={busy}>
-                  {enrolling
-                    ? setup
-                      ? 'Confirm Authenticator'
-                      : replacing ? 'Set Up Authenticator' : 'Confirm Activation'
-                    : 'Save Password'}
+                  {setup ? 'Confirm Authenticator' : resetting ? 'Save Password'
+                    : replacing ? 'Set Up Authenticator' : 'Confirm Activation'}
                 </button>
               </>
             )}
@@ -223,12 +138,8 @@ export default function AccountCredentials({ children, signInPending, onRecovery
                 Back to Account Setup
               </button>
             )}
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => open(recovering ? 'recovery-options' : '')}
-            >
-              {recovering ? 'Back to Recovery Options' : 'Back to Sign-In'}
+            <button type="button" disabled={busy} onClick={() => open(activating ? '' : 'options')}>
+              {activating ? 'Back to Sign-In' : 'Back to Recovery Options'}
             </button>
           </form>
         )}

@@ -80,36 +80,46 @@ describe('App Component - Initial Render', () => {
 });
 
 describe('Login Functionality', () => {
-  test('recovery offers two separate flows that use the saved recovery code', () => {
+  test.each(['Reset Password', 'Set Up or Replace Authenticator'])('%s uses the remaining credential', async action => {
     render(<App />);
     fireEvent.click(screen.getByRole('button', { name: 'Recover Account' }));
-    expect(screen.getByText(/contact MC/i)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Reset Password' }));
-    expect(screen.getByLabelText('Recovery Code', { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText('Authenticator Code')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Current Password')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Recovery Options' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Set Up or Replace Authenticator' }));
-    expect(screen.getByLabelText('Recovery Code', { exact: true })).toBeInTheDocument();
-    expect(screen.getByLabelText('Current Password')).toBeInTheDocument();
-    expect(screen.queryByLabelText('Authenticator Code')).not.toBeInTheDocument();
-    expect(screen.queryByLabelText('Confirm Password')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    expect(screen.queryByLabelText(/recovery code|activation code/i)).not.toBeInTheDocument();
+    const fill = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    const click = name => fireEvent.click(screen.getByRole('button', { name }));
+    fill('Username', 'example');
+    const reset = action === 'Reset Password';
+    if (reset) {
+      fill(/^Create Password/, 'Password8!');
+      fill('Confirm Password', 'Password8!');
+    } else {
+      fill('Current Password', 'Password8!');
+      fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
+        enrollment: 'enroll', qrCode: 'data:image/png;base64,AAAA', setupKey: 'EXAMPLE',
+      }) });
+      click('Set Up Authenticator');
+      await screen.findByLabelText('Authenticator Code');
+      expect(screen.queryByLabelText('Current Password')).not.toBeInTheDocument();
+    }
+    fill('Authenticator Code', '123456');
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true }) });
+    click(reset ? 'Save Password' : 'Confirm Authenticator');
+    expect(await screen.findByRole('status')).toHaveTextContent(reset ? 'Password saved' : 'Authenticator updated');
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    const [url, options] = fetch.mock.calls.at(-1);
+    expect(url).toBe(reset ? '/auth/reset' : '/auth/replace-authenticator');
+    expect(JSON.parse(options.body)).toEqual({
+      username: 'example', totpCode: '123456',
+      ...(reset ? { password: 'Password8!' } : { currentPassword: 'Password8!', enrollment: 'enroll' }),
+    });
   });
 
-  test.each([
-    ['Activate Account', 'activate', 'Activation Code',
-      'Account activated. Sign in with your new password and authenticator.'],
-    ['Set Up or Replace Authenticator', 'replace-authenticator', 'Recovery Code',
-      'Authenticator updated. Sign in with a code from your new authenticator.'],
-  ])('%s shows a sign-in notice after recovery code confirmation', async (action, endpoint, codeLabel, notice) => {
-    const activating = endpoint === 'activate';
+  test('activation returns directly to sign-in after authenticator confirmation', async () => {
     render(<App />);
-    if (!activating) fireEvent.click(screen.getByRole('button', { name: 'Recover Account' }));
-    fireEvent.click(screen.getByRole('button', { name: action }));
-    if (activating) {
-      expect(screen.queryByRole('heading', { name: 'Activate Account' })).not.toBeInTheDocument();
-      expect(screen.getByLabelText(/^create password/i)).toHaveAttribute('minlength', '8');
-    }
+    fireEvent.click(screen.getByRole('button', { name: 'Activate Account' }));
+    expect(screen.queryByRole('heading', { name: 'Activate Account' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/^create password/i)).toHaveAttribute('minlength', '8');
+    const codeLabel = 'Activation Code';
     expect(screen.getAllByLabelText('Username')).toHaveLength(1);
     expect(screen.queryByLabelText(/^password$/i)).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
@@ -119,47 +129,28 @@ describe('Login Functionality', () => {
     const password = 'Eight88!';
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } });
     fireEvent.change(screen.getByLabelText(codeLabel), { target: { value: code } });
-    if (activating) {
-      fireEvent.change(screen.getByLabelText(/^create password/i), { target: { value: password } });
-      fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: password } });
-    } else {
-      fireEvent.change(screen.getByLabelText('Current Password'), { target: { value: password } });
-    }
+    fireEvent.change(screen.getByLabelText(/^create password/i), { target: { value: password } });
+    fireEvent.change(screen.getByLabelText('Confirm Password'), { target: { value: password } });
     fetch.mockResolvedValueOnce({ ok: true, json: async () => ({
       enrollment: 'test-enrollment', qrCode: 'data:image/png;base64,AAAA', setupKey: 'MOCKSETUPKEY'
     }) });
-    fireEvent.click(screen.getByRole('button', { name: activating ? 'Confirm Activation' : 'Set Up Authenticator' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Activation' }));
     await screen.findByRole('img', { name: 'Authenticator Setup QR Code' });
     expect(screen.queryByRole('button', { name: 'Continue Without Authenticator' })).not.toBeInTheDocument();
     for (const label of ['Username', codeLabel, /^create password/i, 'Confirm Password', 'Current Password']) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     }
     fireEvent.change(screen.getByLabelText('Authenticator Code'), { target: { value: '012345' } });
-    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ backupCode: 'test-recovery-code' }) });
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ok: true, authenticatorEnabled: true }) });
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Authenticator' }));
 
-    expect(await screen.findByRole('heading', { name: 'Save Your Recovery Code' })).toHaveFocus();
-    const request = fetch.mock.calls.filter(([url]) => url.endsWith('/auth/' + endpoint)).at(-1)[1];
+    expect(await screen.findByRole('status')).toHaveTextContent('Account activated.');
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    const request = fetch.mock.calls.filter(([url]) => url.endsWith('/auth/activate')).at(-1)[1];
     expect(JSON.parse(request.body)).toEqual({
-      username, code, ...(activating ? { password } : { currentPassword: password }),
+      username, code, password,
       totpCode: '012345', enrollment: 'test-enrollment',
     });
-    expect(screen.getByLabelText('Recovery Code')).toHaveValue('test-recovery-code');
-    expect(screen.queryByLabelText('Activation Code')).not.toBeInTheDocument();
-    expect(screen.queryByText(notice)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Sign-In' }));
-    expect(screen.getByRole('heading', { name: 'Did You Save Your Recovery Code?' })).toHaveFocus();
-    expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
-    expect(screen.queryByText(notice)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Recovery Code' }));
-    expect(screen.getByRole('heading', { name: 'Save Your Recovery Code' })).toHaveFocus();
-    expect(screen.getByLabelText('Recovery Code')).toHaveValue('test-recovery-code');
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Sign-In' }));
-    fireEvent.click(screen.getByRole('button', { name: 'I’ve Saved My Code' }));
-    const signIn = screen.getByRole('button', { name: 'Sign In' });
-    expect(within(signIn.form).getByRole('status')).toHaveTextContent(notice);
-    expect(screen.queryByText('Password saved. Sign in with your new password.')).not.toBeInTheDocument();
-    expect(screen.queryByDisplayValue('test-recovery-code')).not.toBeInTheDocument();
   });
 
   test.each([false, true])('staff can skip enrollment and sign in with a password (preview setup: %s)', async (previewSetup) => {
@@ -190,18 +181,15 @@ describe('Login Functionality', () => {
       expect(screen.getByRole('img', { name: 'Authenticator Setup QR Code' })).toBeInTheDocument();
     }
     fetch.mockResolvedValueOnce({
-      ok: true, json: async () => ({ backupCode: 'saved-code', authenticatorEnabled: false }),
+      ok: true, json: async () => ({ ok: true, authenticatorEnabled: false }),
     });
     // Submit with the skip button explicitly, as jsdom does not apply formNoValidate.
     const submit = new Event('submit', { bubbles: true, cancelable: true });
     Object.defineProperty(submit, 'submitter', { value: skip });
     fireEvent(skip.form, submit);
-    expect(await screen.findByDisplayValue('saved-code')).toBeInTheDocument();
+    await screen.findByRole('button', { name: 'Sign In' });
     const activation = fetch.mock.calls.filter(([url]) => url.endsWith('/auth/activate')).at(-1)[1];
     expect(JSON.parse(activation.body)).toMatchObject({ skipAuthenticator: true });
-    expect(screen.queryByText('Use a fresh authenticator code when you sign in.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to Sign-In' }));
-    fireEvent.click(screen.getByRole('button', { name: 'I’ve Saved My Code' }));
     expect(screen.getByRole('status')).toHaveTextContent('Account activated. Sign in with your new password.');
 
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: username } });
@@ -216,55 +204,6 @@ describe('Login Functionality', () => {
     const sidebar = await screen.findByRole('complementary', { name: 'Dashboard Sidebar' });
     expect(within(sidebar).getByText(username)).toBeInTheDocument();
     expect(sidebar.querySelector('dialog [name="totpCode"]')).toBeNull();
-  });
-
-  test('password reset shows an in-form error and then a separate screen for saving the replacement code', async () => {
-    const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
-    const writeText = jest.fn().mockRejectedValue(new Error('Clipboard unavailable'));
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-    try {
-      render(<App />);
-      fireEvent.click(screen.getByRole('button', { name: 'Recover Account' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Reset Password' }));
-      const fields = [
-        ['Username', 'employee'],
-        ['Recovery Code', 'previous-code'],
-        [/^create password/i, 'NewPassword123'],
-        ['Confirm Password', 'NewPassword123'],
-        ['Authenticator Code', '012345'],
-      ];
-      for (const [label, value] of fields) {
-        fireEvent.change(screen.getByLabelText(label), { target: { value } });
-      }
-      fetch.mockResolvedValueOnce({ ok: false, json: async () => ({ error: 'Invalid authenticator code.' }) });
-      fireEvent.click(screen.getByRole('button', { name: 'Save Password' }));
-      const alert = await screen.findByRole('alert');
-      expect(alert).toHaveTextContent('Invalid authenticator code.');
-      expect(alert.closest('form')).toContainElement(screen.getByRole('button', { name: 'Save Password' }));
-
-      fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ backupCode: 'replacement-code' }) });
-      fireEvent.click(screen.getByRole('button', { name: 'Save Password' }));
-      const code = await screen.findByDisplayValue('replacement-code');
-      expect(code).toHaveAttribute('readonly');
-      expect(screen.getByText(/stays valid until/i)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
-      const confirmation = 'Password saved. Sign in with your new password.';
-      expect(screen.queryByText(confirmation)).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'Copy Code' }));
-      expect(writeText).toHaveBeenCalledWith('replacement-code');
-      await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Copy it manually.'));
-      expect(code.value.slice(code.selectionStart, code.selectionEnd)).toBe('replacement-code');
-      fireEvent.click(screen.getByRole('button', { name: 'Continue to Sign-In' }));
-      expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument();
-      expect(screen.queryByText(confirmation)).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole('button', { name: 'I’ve Saved My Code' }));
-      const signIn = screen.getByRole('button', { name: 'Sign In' });
-      expect(within(signIn.form).getByRole('status')).toHaveTextContent(confirmation);
-      expect(screen.queryByDisplayValue('replacement-code')).not.toBeInTheDocument();
-    } finally {
-      if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
-      else delete navigator.clipboard;
-    }
   });
 
   test('back to sign-in closes the activation form', () => {
@@ -398,7 +337,7 @@ describe('Login Functionality', () => {
   });
 });
 
-describe('User Management Recovery', () => {
+describe('User Management Activation', () => {
   test.each(['Add User', 'Reissue Activation Code'])('shows an activation code modal after %s', async (action) => {
     const code = 'test-only-activation-code';
     const user = { id: 42, username: 'pending-user', role: 'VIEWER', pending: true, isActive: true };
@@ -435,41 +374,29 @@ describe('User Management Recovery', () => {
     expect(screen.queryByDisplayValue(code)).not.toBeInTheDocument();
   });
 
-  test.each([
-    ['Reissue Recovery Code', 'reissue-recovery-code', 'SECTION', /immediately replaces the previous code/],
-    ['Reactivate Account', 'reactivate', 'MC', /forgot their password and can’t use an authenticator/],
-  ])('opens the recovery modal before running %s', async (label, action, role, description) => {
-    const reactivating = action === 'reactivate';
+  test.each(['SECTION', 'MC', 'VIEWER'])('confirms reactivation before issuing an activation code for %s', async role => {
+    const useFallback = role === 'MC';
     const loadUsers = jest.fn();
     fetch.mockImplementation(async (url) => ({
       ok: true,
-      json: async () => url.endsWith('/code') ? { code: 'test-only-recovery-code' } : {},
+      json: async () => url.endsWith('/code') ? { code: 'test-only-activation-code' } : {},
     }));
     render(<UserManagement users={[{ id: 42, username: 'staff-member', role, pending: 0, isActive: true }]}
       authToken="test-token" loadUsers={loadUsers} currentUser={{ username: 'admin' }} />);
 
     expect(within(screen.getByRole('row', { name: /staff-member/ })).queryByText('0')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Recovery Options' }));
-    const dialog = screen.getByRole('dialog', { name: 'Recovery Options' });
+    fireEvent.click(screen.getByRole('button', { name: 'Reactivate Account' }));
+    const dialog = screen.getByRole('dialog', { name: 'Reactivate Account' });
     expect(dialog).toHaveTextContent('staff-member');
-    expect(fetch.mock.calls.some(([url]) => url.endsWith('/code'))).toBe(false);
-    const actionButton = within(dialog).getByRole('button', { name: label });
-    expect(actionButton).toHaveAccessibleDescription(description);
-    fireEvent.click(actionButton);
-    if (reactivating) {
-      expect(fetch).not.toHaveBeenCalled();
-      fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Reactivation' }));
-    }
-
-    const codeLabel = reactivating ? 'Activation Code' : 'Recovery Code';
+    expect(fetch).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm Reactivation' }));
+    const codeLabel = 'Activation Code';
     expect(await within(dialog).findByRole('textbox', { name: codeLabel }))
-      .toHaveValue('test-only-recovery-code');
-    expect(within(dialog).getByText(reactivating ? /expires 30 minutes/i : /stays valid until used/i)).toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: label })).not.toBeInTheDocument();
-    expect(loadUsers).toHaveBeenCalledTimes(reactivating ? 2 : 1);
+      .toHaveValue('test-only-activation-code');
+    expect(within(dialog).getByText(/expires 30 minutes/i)).toBeInTheDocument();
+    expect(loadUsers).toHaveBeenCalledTimes(2);
     expect(fetch).toHaveBeenCalledWith('/users/42/code', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ action }),
+      method: 'POST', body: JSON.stringify({ action: 'reactivate' }),
     }));
     const originalClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     const originalExecCommand = Object.getOwnPropertyDescriptor(document, 'execCommand');
@@ -477,7 +404,7 @@ describe('User Management Recovery', () => {
     const execCommand = jest.fn().mockReturnValue(true);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
-      value: reactivating ? undefined : { writeText },
+      value: useFallback ? undefined : { writeText },
     });
     Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
     try {
@@ -485,12 +412,12 @@ describe('User Management Recovery', () => {
       expect(execCommand).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole('button', { name: 'Copy Code' }));
       expect(await within(dialog).findByRole('status')).toHaveTextContent('Code copied.');
-      if (reactivating) {
+      if (useFallback) {
         expect(execCommand).toHaveBeenCalledWith('copy');
         const input = within(dialog).getByRole('textbox', { name: codeLabel });
-        expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('test-only-recovery-code');
+        expect(input.value.slice(input.selectionStart, input.selectionEnd)).toBe('test-only-activation-code');
       } else {
-        expect(writeText).toHaveBeenCalledWith('test-only-recovery-code');
+        expect(writeText).toHaveBeenCalledWith('test-only-activation-code');
       }
     } finally {
       if (originalClipboard) Object.defineProperty(navigator, 'clipboard', originalClipboard);
@@ -499,7 +426,7 @@ describe('User Management Recovery', () => {
       else delete document.execCommand;
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
-    expect(screen.queryByDisplayValue('test-only-recovery-code')).not.toBeInTheDocument();
+    expect(screen.queryByDisplayValue('test-only-activation-code')).not.toBeInTheDocument();
   });
 });
 

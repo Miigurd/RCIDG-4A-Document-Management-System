@@ -28,10 +28,8 @@ export default function UserManagement({
   const [isIssuingCode, setIsIssuingCode] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
   const accessCodeInput = useRef(null);
-  const isRecoveryModal = modal.mode === 'recovery';
+  const isReactivationModal = modal.mode === 'reactivate';
   const isActivationCode = modal.mode === 'activation-code';
-  const isReactivationCode = modal.action === 'reactivate';
-  const codeLabel = isActivationCode || isReactivationCode ? 'Activation Code' : 'Recovery Code';
 
   useEffect(() => {
     loadUsers();
@@ -128,12 +126,8 @@ export default function UserManagement({
         method: 'POST',
         body: JSON.stringify({ action }),
       });
-      if (user.pending) {
-        showActivationCode(user, result.code);
-      } else {
-        setModal((current) => ({ ...current, code: result.code, action }));
-        if (action === 'reactivate') loadUsers();
-      }
+      showActivationCode(user, result.code);
+      if (action === 'reactivate') loadUsers();
     } catch (error) {
       setFormError(error.message);
     } finally {
@@ -207,7 +201,7 @@ export default function UserManagement({
               Reissue Activation Code
             </button>
           )}
-          {isActive && !pendingActivation && (
+          {isActive && !pendingActivation && !isSelf && (
             <button
               type="button"
               className="um-btn um-btn--edit"
@@ -215,10 +209,10 @@ export default function UserManagement({
               disabled={isIssuingCode}
               onClick={() => {
                 setFormError('');
-                setModal({ open: true, mode: 'recovery', user });
+                setModal({ open: true, mode: 'reactivate', user });
               }}
             >
-              Recovery Options
+              Reactivate Account
             </button>
           )}
           {isActive && !pendingActivation && (
@@ -309,8 +303,8 @@ export default function UserManagement({
               <h3 id="user-management-dialog-title">
                 {isActivationCode
                   ? 'Activation Code'
-                  : isRecoveryModal
-                    ? 'Recovery Options'
+                  : isReactivationModal
+                    ? 'Reactivate Account'
                     : modal.mode === 'add'
                       ? 'Add New User'
                       : 'Edit User'}
@@ -319,20 +313,20 @@ export default function UserManagement({
                 type="button"
                 className="user-management__modal-close"
                 onClick={closeModal}
-                disabled={isRecoveryModal && isIssuingCode}
+                disabled={isReactivationModal && isIssuingCode}
                 aria-label="Close"
               >
                 &#x2715;
               </button>
             </div>
             {modal.code ? (
-              <div className="user-management__recovery-actions">
+              <div className="user-management__activation-actions">
                 <p>
                   Hand this code to <strong>{modal.user.username}</strong> after verifying their
                   identity.
                 </p>
                 <label className="user-management__access-code">
-                  {codeLabel}
+                  Activation Code
                   <input
                     ref={accessCodeInput}
                     value={modal.code}
@@ -341,100 +335,34 @@ export default function UserManagement({
                     spellCheck={false}
                   />
                 </label>
-                {isActivationCode || isReactivationCode ? (
-                  <p>
-                    This code expires 30 minutes after it was issued.
-                    {isReactivationCode &&
-                      (modal.user.role === 'VIEWER'
-                        ? ' Use it on Activate Account to create a password.'
-                        : ' Use it on Activate Account to create a password and set up an authenticator.')}
-                  </p>
-                ) : (
-                  <p>
-                    This is the user’s new single-use recovery code. It stays valid until used,
-                    reissued, or the account is reactivated.
-                  </p>
-                )}
+                <p>This code expires 30 minutes after it was issued. Enter it under Activate Account.</p>
                 <button type="button" className="user-management__add-btn" onClick={copyAccessCode}>
                   Copy Code
                 </button>
                 {modal.copyMessage && <p role="status">{modal.copyMessage}</p>}
               </div>
-            ) : isRecoveryModal ? (
-              <div className="user-management__recovery-actions">
+            ) : isReactivationModal ? (
+              <div className="user-management__activation-actions">
                 {formError && (
                   <div className="form-panel__error" role="alert">
                     {formError}
                   </div>
                 )}
-                {modal.confirmReactivation ? (
-                  <>
-                    <p>
-                      Reactivating <strong>{modal.user.username}</strong> signs them out and
-                      invalidates their password, authenticator, and recovery code.
-                    </p>
-                    <button
-                      type="button"
-                      className="user-management__add-btn"
-                      disabled={isIssuingCode}
-                      onClick={() => issueAccessCode(modal.user, 'reactivate')}
-                    >
-                      Confirm Reactivation
-                    </button>
-                    <button
-                      type="button"
-                      className="um-btn um-btn--edit"
-                      disabled={isIssuingCode}
-                      onClick={() => {
-                        setFormError('');
-                        setModal({ ...modal, confirmReactivation: false });
-                      }}
-                    >
-                      Back to Recovery Options
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <p>
-                      Verify the user’s identity before issuing a code for{' '}
-                      <strong>{modal.user.username}</strong>.
-                    </p>
-                    <div className="user-management__recovery-option">
-                      <button
-                        type="button"
-                        className="user-management__add-btn"
-                        aria-describedby="reissue-recovery-help"
-                        disabled={isIssuingCode}
-                        onClick={() => issueAccessCode(modal.user, 'reissue-recovery-code')}
-                      >
-                        Reissue Recovery Code
-                      </button>
-                      <p id="reissue-recovery-help">
-                        Use when the user lost their recovery code. This immediately replaces the
-                        previous code.
-                      </p>
-                    </div>
-                    {modal.user.username !== currentUser?.username && (
-                      <div className="user-management__recovery-option">
-                        <button
-                          type="button"
-                          className="user-management__add-btn"
-                          aria-describedby="reactivate-account-help"
-                          disabled={isIssuingCode}
-                          onClick={() => {
-                            setFormError('');
-                            setModal({ ...modal, confirmReactivation: true });
-                          }}
-                        >
-                          Reactivate Account
-                        </button>
-                        <p id="reactivate-account-help">
-                          Use when the user forgot their password and can’t use an authenticator.
-                        </p>
-                      </div>
-                    )}
-                  </>
-                )}
+                <p>
+                  Verify the identity of <strong>{modal.user.username}</strong> before continuing.
+                  Reactivation signs them out and clears their password and any enrolled authenticator.
+                </p>
+                <button
+                  type="button"
+                  className="user-management__add-btn"
+                  disabled={isIssuingCode}
+                  onClick={() => issueAccessCode(modal.user, 'reactivate')}
+                >
+                  Confirm Reactivation
+                </button>
+                <button type="button" className="um-btn um-btn--edit" disabled={isIssuingCode} onClick={closeModal}>
+                  Cancel
+                </button>
               </div>
             ) : (
               <form onSubmit={handleSubmit}>

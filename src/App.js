@@ -22,11 +22,6 @@ import UserManagement from './components/UserManagement';
 import ExportSignatoriesModal from './components/ExportSignatoriesModal';
 
 const PASSWORD_SAVED_NOTICE = 'Password saved. Sign in with your new password.';
-const ACCOUNT_COMPLETION_NOTICES = {
-  reset: PASSWORD_SAVED_NOTICE,
-  activate: 'Account activated. Sign in with your new password and authenticator.',
-  'replace-authenticator': 'Authenticator updated. Sign in with a code from your new authenticator.',
-};
 
 function App() {
   const [view, setView] = useState(() => tabSession.token ? 'dashboard' : 'login');
@@ -186,11 +181,14 @@ function App() {
           handleLogin={(challenge) => login(challenge, onSignedIn)}
           isLoading={isLoading}
           signInNotice={signInNotice}
-          onRecoveryCodeSaved={(mode, authenticatorEnabled) => setSignInNotice(
-            mode === 'activate' && !authenticatorEnabled
-              ? 'Account activated. Sign in with your new password.'
-              : ACCOUNT_COMPLETION_NOTICES[mode],
-          )}
+          onAccountComplete={(mode, authenticatorEnabled) => {
+            if (mode === 'reset') setSignInNotice(PASSWORD_SAVED_NOTICE);
+            else if (mode === 'replace-authenticator')
+              setSignInNotice('Authenticator updated. Sign in with a fresh code from your new authenticator.');
+            else setSignInNotice(authenticatorEnabled
+              ? 'Account activated. Sign in with your new password and a fresh authenticator code.'
+              : 'Account activated. Sign in with your new password.');
+          }}
           apiError={apiError}
           setApiError={setApiError}
         />
