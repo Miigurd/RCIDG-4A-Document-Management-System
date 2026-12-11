@@ -34,6 +34,7 @@ describe('DMS Working API Tests', () => {
   describe('AUTHENTICATION', () => {
     test('POST /auth/login - should login successfully', async () => {
       const response = await require('./loginMc')(app);
+      authToken = response.body.token;
 
       expect(response.status).toBe(200);
       expect(response.body.token).toBeDefined();

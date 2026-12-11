@@ -1,5 +1,5 @@
-import { makeApiFetch } from '../utils';
-import { useEffect, useState } from 'react';
+import { copyCode, makeApiFetch } from '../utils';
+import { useEffect, useRef, useState } from 'react';
 import { SECTIONS, SECTION_LABELS, parseSections, serializeSections } from '../constants';
 
 const EMPTY_FORM = {
@@ -19,20 +19,21 @@ export default function UserManagement({
   deleteUser,
   currentUser,
 }) {
-  const [notices, setNotices] = useState([]);
-  const [issued, setIssued] = useState(null);
   const [modal, setModal] = useState({ open: false, mode: 'add', user: null });
   const [form, setForm] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isIssuingCode, setIsIssuingCode] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState(null);
+  const accessCodeInput = useRef(null);
+  const isRecoveryModal = modal.mode === 'recovery';
+  const isActivationCode = modal.mode === 'activation-code';
+  const isReactivationCode = modal.action === 'reactivate';
+  const codeLabel = isActivationCode || isReactivationCode ? 'Activation Code' : 'Recovery Code';
 
   useEffect(() => {
     loadUsers();
-    makeApiFetch(authToken)('/users/recovery-notices')
-      .then((data) => setNotices(data.notices || []))
-      .catch((e) => setFormError(e.message));
-  }, [loadUsers, authToken]);
+  }, [loadUsers]);
 
   const openAdd = () => {
     setForm(EMPTY_FORM);
@@ -56,6 +57,10 @@ export default function UserManagement({
     setFormError('');
   };
 
+  const showActivationCode = (user, code) => {
+    setModal({ open: true, mode: 'activation-code', user, code });
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setFormError('');
@@ -67,7 +72,7 @@ export default function UserManagement({
           role: form.role,
           section: form.role === 'SECTION' ? serializeSections(form.sections) : null,
         });
-        setIssued({ username: invite.user.username, code: invite.code });
+        showActivationCode(invite.user, invite.code);
       } else {
         const fields = {
           username: form.username.trim(),
@@ -76,8 +81,8 @@ export default function UserManagement({
           isActive: form.isActive ? 1 : 0,
         };
         await updateUser(modal.user.id, fields);
+        closeModal();
       }
-      closeModal();
     } catch (err) {
       setFormError(err.message);
     } finally {
@@ -104,47 +109,36 @@ export default function UserManagement({
     }
   };
 
-  const issueAccessCode = async (user, replaceAuthenticator = false) => {
+  const issueAccessCode = async (user, action) => {
+    if (isIssuingCode) return;
     setFormError('');
+    setIsIssuingCode(true);
     try {
       const result = await makeApiFetch(authToken)('/users/' + user.id + '/code', {
         method: 'POST',
-        body: JSON.stringify({ replaceAuthenticator }),
+        body: JSON.stringify({ action }),
       });
-      setIssued({ username: user.username, code: result.code });
+      if (user.pending) {
+        showActivationCode(user, result.code);
+      } else {
+        setModal((current) => ({ ...current, code: result.code, action }));
+        if (action === 'reactivate') loadUsers();
+      }
     } catch (error) {
       setFormError(error.message);
+    } finally {
+      setIsIssuingCode(false);
     }
+  };
+
+  const copyAccessCode = async () => {
+    const code = modal.code;
+    const copyMessage = await copyCode(accessCodeInput.current);
+    setModal((current) => (current.code === code ? { ...current, copyMessage } : current));
   };
 
   return (
     <div className="user-management">
-      {notices.map((n) => (
-        <p key={n.created + n.user_id}>
-          Notify {n.username} of password recovery through a verified agency contact.{' '}
-          <button
-            onClick={async () => {
-              try {
-                await makeApiFetch(authToken)(`/users/${n.user_id}/notice-completed`, {
-                  method: 'POST',
-                  body: JSON.stringify({ created: n.created }),
-                });
-                setNotices((list) => list.filter((item) => item !== n));
-              } catch (e) {
-                setFormError(e.message);
-              }
-            }}
-          >
-            Mark owner notified
-          </button>
-        </p>
-      ))}
-      {issued && (
-        <p role="status">
-          Hand this code to {issued.username} after verifying identity. It expires in 30 minutes.{' '}
-          <code>{issued.code}</code> <button onClick={() => setIssued(null)}>Dismiss</button>
-        </p>
-      )}
       {formError && !modal.open && <p role="alert">{formError}</p>}
       <div className="user-management__header">
         <h2 className="user-management__title">User Management</h2>
@@ -178,6 +172,7 @@ export default function UserManagement({
               )}
               {users.map((user, idx) => {
                 const isActive = user.isActive === 1 || user.isActive === true;
+                const pendingActivation = isActive && Boolean(user.pending);
                 const isSelf = user.username === currentUser?.username;
                 return (
                   <tr
@@ -213,22 +208,45 @@ export default function UserManagement({
                       <span
                         className={`user-management__status user-management__status--${isActive ? 'active' : 'inactive'}`}
                       >
-                        {isActive ? (user.pending ? 'Pending activation' : 'Active') : 'Disabled'}
+                        {isActive
+                          ? pendingActivation
+                            ? 'Pending activation'
+                            : 'Active'
+                          : 'Disabled'}
                       </span>
                     </td>
                     <td className="user-management__actions">
-                      {isActive && (user.pending || user.role !== 'MC') ? (
-                        <button onClick={() => issueAccessCode(user)}>
-                          {user.pending ? 'Reissue activation code' : 'Initiate password reset'}
+                      {pendingActivation && (
+                        <button
+                          type="button"
+                          className="um-btn um-btn--edit"
+                          aria-haspopup="dialog"
+                          disabled={isIssuingCode}
+                          onClick={() => issueAccessCode(user)}
+                        >
+                          Reissue Activation Code
                         </button>
-                      ) : null}
-                      {isActive && !user.pending && user.role !== 'MC' && (
-                        <button onClick={() => issueAccessCode(user, true)}>Recover lost authenticator</button>
                       )}
-                      <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
-                        Edit
-                      </button>
-                      {!isSelf && (
+                      {isActive && !pendingActivation && (
+                        <button
+                          type="button"
+                          className="um-btn um-btn--edit"
+                          aria-haspopup="dialog"
+                          disabled={isIssuingCode}
+                          onClick={() => {
+                            setFormError('');
+                            setModal({ open: true, mode: 'recovery', user });
+                          }}
+                        >
+                          Recovery Options
+                        </button>
+                      )}
+                      {!pendingActivation && (
+                        <button className="um-btn um-btn--edit" onClick={() => openEdit(user)}>
+                          Edit
+                        </button>
+                      )}
+                      {!pendingActivation && !isSelf && (
                         <button
                           className={`um-btn ${isActive ? 'um-btn--deactivate' : 'um-btn--activate'}`}
                           onClick={() => handleToggleActive(user)}
@@ -256,104 +274,233 @@ export default function UserManagement({
       {/* â”€â”€ Add / Edit Modal â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
       {modal.open && (
         <div className="modal">
-          <div className="modal__card user-management__modal-card">
+          <div
+            className="modal__card user-management__modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="user-management-dialog-title"
+          >
             <div className="user-management__modal-head">
-              <h3>{modal.mode === 'add' ? 'Add New User' : 'Edit User'}</h3>
+              <h3 id="user-management-dialog-title">
+                {isActivationCode
+                  ? 'Activation Code'
+                  : isRecoveryModal
+                    ? 'Recovery Options'
+                    : modal.mode === 'add'
+                      ? 'Add New User'
+                      : 'Edit User'}
+              </h3>
               <button
                 type="button"
                 className="user-management__modal-close"
                 onClick={closeModal}
+                disabled={isRecoveryModal && isIssuingCode}
                 aria-label="Close"
               >
                 &#x2715;
               </button>
             </div>
-            <form onSubmit={handleSubmit}>
-              {formError && <div className="form-panel__error">{formError}</div>}
-
-              <div className="modal__grid">
-                <label>
-                  Username
+            {modal.code ? (
+              <div className="user-management__recovery-actions">
+                <p>
+                  Hand this code to <strong>{modal.user.username}</strong> after verifying their
+                  identity.
+                </p>
+                <label className="user-management__access-code">
+                  {codeLabel}
                   <input
-                    type="text"
-                    value={form.username}
-                    onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
-                    required
+                    ref={accessCodeInput}
+                    value={modal.code}
+                    readOnly
                     autoComplete="off"
+                    spellCheck={false}
                   />
                 </label>
-
-                <label>
-                  Role
-                  <select
-                    value={form.role}
-                    onChange={(e) =>
-                      setForm((f) => ({
-                        ...f,
-                        role: e.target.value,
-                        sections:
-                          e.target.value === 'MC' || e.target.value === 'VIEWER'
-                            ? []
-                            : f.sections?.length
-                              ? f.sections
-                              : ['INVES'],
-                      }))
-                    }
-                  >
-                    <option value="MC">MC (Master Control)</option>
-                    <option value="SECTION">SECTION</option>
-                    <option value="VIEWER">VIEWER (Read-only)</option>
-                  </select>
-                </label>
-
-                {form.role === 'SECTION' && form.role !== 'VIEWER' && (
-                  <label>
-                    Section(s)
-                    <div className="user-management__section-checks">
-                      {SECTIONS.map((s) => (
-                        <label key={s} className="user-management__section-check-label">
-                          <input
-                            type="checkbox"
-                            checked={form.sections.includes(s)}
-                            onChange={(e) => {
-                              const next = e.target.checked
-                                ? [...form.sections, s]
-                                : form.sections.filter((x) => x !== s);
-                              if (next.length > 0) setForm((f) => ({ ...f, sections: next }));
-                            }}
-                          />
-                          {SECTION_LABELS[s]}
-                        </label>
-                      ))}
+                {isActivationCode || isReactivationCode ? (
+                  <p>
+                    This code expires 30 minutes after it was issued.
+                    {isReactivationCode &&
+                      ' Use it on Activate Account to create a password and set up an authenticator.'}
+                  </p>
+                ) : (
+                  <p>
+                    This is the user’s new single-use recovery code. It stays valid until used,
+                    reissued, or the account is reactivated.
+                  </p>
+                )}
+                <button type="button" className="user-management__add-btn" onClick={copyAccessCode}>
+                  Copy Code
+                </button>
+                {modal.copyMessage && <p role="status">{modal.copyMessage}</p>}
+              </div>
+            ) : isRecoveryModal ? (
+              <div className="user-management__recovery-actions">
+                {formError && (
+                  <div className="form-panel__error" role="alert">
+                    {formError}
+                  </div>
+                )}
+                {modal.confirmReactivation ? (
+                  <>
+                    <p>
+                      Reactivating <strong>{modal.user.username}</strong> signs them out and
+                      invalidates their password, authenticator, and recovery code.
+                    </p>
+                    <button
+                      type="button"
+                      className="user-management__add-btn"
+                      disabled={isIssuingCode}
+                      onClick={() => issueAccessCode(modal.user, 'reactivate')}
+                    >
+                      Confirm Reactivation
+                    </button>
+                    <button
+                      type="button"
+                      className="um-btn um-btn--edit"
+                      disabled={isIssuingCode}
+                      onClick={() => {
+                        setFormError('');
+                        setModal({ ...modal, confirmReactivation: false });
+                      }}
+                    >
+                      Back to Recovery Options
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <p>
+                      Verify the user’s identity before issuing a code for{' '}
+                      <strong>{modal.user.username}</strong>.
+                    </p>
+                    <div className="user-management__recovery-option">
+                      <button
+                        type="button"
+                        className="user-management__add-btn"
+                        aria-describedby="reissue-recovery-help"
+                        disabled={isIssuingCode}
+                        onClick={() => issueAccessCode(modal.user, 'reissue-recovery-code')}
+                      >
+                        Reissue Recovery Code
+                      </button>
+                      <p id="reissue-recovery-help">
+                        Use when the user lost their recovery code. This immediately replaces the
+                        previous code.
+                      </p>
                     </div>
-                  </label>
+                    {modal.user.username !== currentUser?.username && (
+                      <div className="user-management__recovery-option">
+                        <button
+                          type="button"
+                          className="user-management__add-btn"
+                          aria-describedby="reactivate-account-help"
+                          disabled={isIssuingCode}
+                          onClick={() => {
+                            setFormError('');
+                            setModal({ ...modal, confirmReactivation: true });
+                          }}
+                        >
+                          Reactivate Account
+                        </button>
+                        <p id="reactivate-account-help">
+                          Use when the user forgot their password and can’t use an authenticator.
+                        </p>
+                      </div>
+                    )}
+                  </>
                 )}
+              </div>
+            ) : (
+              <form onSubmit={handleSubmit}>
+                {formError && <div className="form-panel__error">{formError}</div>}
 
-                {modal.mode === 'edit' && (
-                  <label className="user-management__checkbox-label">
+                <div className="modal__grid">
+                  <label>
+                    Username
                     <input
-                      type="checkbox"
-                      checked={form.isActive}
-                      onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
-                      disabled={modal.user?.username === currentUser?.username}
+                      type="text"
+                      value={form.username}
+                      onChange={(e) => setForm((f) => ({ ...f, username: e.target.value }))}
+                      required
+                      autoComplete="off"
                     />
-                    Active account
                   </label>
-                )}
-              </div>
 
-              <div className="modal__actions modal__actions--spread">
-                <div />
-                <div className="modal__actions">
-                  <button type="button" className="secondary" onClick={closeModal}>
-                    Cancel
-                  </button>
-                  <button type="submit" disabled={isSaving}>
-                    {isSaving ? 'Saving...' : modal.mode === 'add' ? 'Create User' : 'Save Changes'}
-                  </button>
+                  <label>
+                    Role
+                    <select
+                      value={form.role}
+                      onChange={(e) =>
+                        setForm((f) => ({
+                          ...f,
+                          role: e.target.value,
+                          sections:
+                            e.target.value === 'MC' || e.target.value === 'VIEWER'
+                              ? []
+                              : f.sections?.length
+                                ? f.sections
+                                : ['INVES'],
+                        }))
+                      }
+                    >
+                      <option value="MC">MC (Master Control)</option>
+                      <option value="SECTION">SECTION</option>
+                      <option value="VIEWER">VIEWER (Read-only)</option>
+                    </select>
+                  </label>
+
+                  {form.role === 'SECTION' && form.role !== 'VIEWER' && (
+                    <label>
+                      Section(s)
+                      <div className="user-management__section-checks">
+                        {SECTIONS.map((s) => (
+                          <label key={s} className="user-management__section-check-label">
+                            <input
+                              type="checkbox"
+                              checked={form.sections.includes(s)}
+                              onChange={(e) => {
+                                const next = e.target.checked
+                                  ? [...form.sections, s]
+                                  : form.sections.filter((x) => x !== s);
+                                if (next.length > 0) setForm((f) => ({ ...f, sections: next }));
+                              }}
+                            />
+                            {SECTION_LABELS[s]}
+                          </label>
+                        ))}
+                      </div>
+                    </label>
+                  )}
+
+                  {modal.mode === 'edit' && (
+                    <label className="user-management__checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={form.isActive}
+                        onChange={(e) => setForm((f) => ({ ...f, isActive: e.target.checked }))}
+                        disabled={modal.user?.username === currentUser?.username}
+                      />
+                      Active account
+                    </label>
+                  )}
                 </div>
-              </div>
-            </form>
+
+                <div className="modal__actions modal__actions--spread">
+                  <div />
+                  <div className="modal__actions">
+                    <button type="button" className="secondary" onClick={closeModal}>
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={isSaving}>
+                      {isSaving
+                        ? 'Saving...'
+                        : modal.mode === 'add'
+                          ? 'Create User'
+                          : 'Save Changes'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}

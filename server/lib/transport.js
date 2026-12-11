@@ -19,15 +19,35 @@ function configuredOrigin(value) {
   return url;
 }
 
+function isManagedIPv4(address) {
+  return isIP(address) === 4 && !address.startsWith('127.') &&
+    !address.startsWith('169.254.') && address !== '0.0.0.0';
+}
+
+function zeroTierAddresses(interfaces) {
+  return Object.entries(interfaces)
+    .filter(([name]) => /^(ZeroTier(?: |$)|zt[a-z0-9]+$)/i.test(name))
+    .flatMap(([, addresses]) => addresses)
+    .filter(entry => !entry.internal && isManagedIPv4(entry.address))
+    .map(entry => entry.address);
+}
+
 function zeroTierAddress(address, interfaces = networkInterfaces()) {
-  if (isIP(address) !== 4 || address.startsWith('127.') || address.startsWith('169.254.') || address === '0.0.0.0') {
+  if (!isManagedIPv4(address)) {
     throw new Error('Set DMS_BIND_HOST to the server’s managed ZeroTier IPv4 address.');
   }
-  const entries = Object.entries(interfaces).filter(([name]) => /^(ZeroTier(?: |$)|zt[a-z0-9]+$)/i.test(name));
-  if (!entries.some(([, addresses]) => addresses.some(entry => !entry.internal && entry.address === address))) {
+  if (!zeroTierAddresses(interfaces).includes(address)) {
     throw new Error('DMS_BIND_HOST is not assigned to a local ZeroTier interface.');
   }
   return address;
+}
+
+function startupUrl(host, port, origin, interfaces = networkInterfaces()) {
+  if (origin) return origin.origin;
+  if (host === 'localhost' || host.startsWith('127.')) return `http://localhost:${port}`;
+  const addresses = zeroTierAddresses(interfaces);
+  const address = host === '0.0.0.0' ? addresses[0] : addresses.find(value => value === host);
+  return address ? `http://${address}:${port}` : null;
 }
 
 function applyNetworkMode(env, args) {
@@ -90,4 +110,4 @@ function transportOptions(env, serverDir, interfaces) {
   };
 }
 
-module.exports = { applyNetworkMode, configuredOrigin, transportOptions, zeroTierAddress };
+module.exports = { applyNetworkMode, configuredOrigin, startupUrl, transportOptions, zeroTierAddress };

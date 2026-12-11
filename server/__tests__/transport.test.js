@@ -1,9 +1,26 @@
-const { applyNetworkMode, transportOptions, zeroTierAddress } = require('../lib/transport');
+const { applyNetworkMode, startupUrl, transportOptions, zeroTierAddress } = require('../lib/transport');
 
 const interfaces = {
-  'ZeroTier One [test]': [{ address: '172.24.244.40', internal: false }],
   Ethernet: [{ address: '10.163.253.16', internal: false }],
+  'ZeroTier One [test]': [
+    { address: 'fe80::1', internal: false },
+    { address: '169.254.1.1', internal: false },
+    { address: '172.24.244.40', internal: false },
+  ],
 };
+
+test('startup advertises only a ZeroTier IPv4 address for a network listener', () => {
+  expect(startupUrl('0.0.0.0', 5000, null, interfaces)).toBe('http://172.24.244.40:5000');
+  expect(startupUrl('172.24.244.40', 5001, null, interfaces)).toBe('http://172.24.244.40:5001');
+  expect(startupUrl('10.163.253.16', 5000, null, interfaces)).toBeNull();
+  expect(startupUrl('0.0.0.0', 5000, null, { Ethernet: interfaces.Ethernet })).toBeNull();
+});
+
+test('startup preserves localhost development and configured HTTPS origins', () => {
+  expect(startupUrl('127.0.0.1', 5000, null, interfaces)).toBe('http://localhost:5000');
+  const origin = new URL('https://dms.example.test:5000');
+  expect(startupUrl('172.24.244.40', 5000, origin, interfaces)).toBe(origin.origin);
+});
 
 test('ZeroTier accepts only its assigned managed address', () => {
   expect(zeroTierAddress('172.24.244.40', interfaces)).toBe('172.24.244.40');

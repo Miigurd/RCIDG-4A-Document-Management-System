@@ -16,13 +16,14 @@ if not defined DMS_URL (
     exit /b 1
 )
 
-echo Backend + Frontend: %DMS_URL%
-echo.
-echo.
 echo ===========================================
-echo DMS is starting in production mode...
+echo DMS is running in production mode.
 echo.
-echo Open your browser to: %DMS_URL%
+if "%DMS_URL%"=="NO_ZEROTIER_URL" (
+    echo DMS URL unavailable. No ZeroTier IPv4 address matches the listener.
+) else (
+    echo Open your browser to: %DMS_URL%
+)
 echo.
 echo Keep the server window open while using DMS.
 echo ===========================================

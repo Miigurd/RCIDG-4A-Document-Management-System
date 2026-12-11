@@ -273,6 +273,9 @@ async function initDb() {
   const columns = {
     pending: 'INTEGER DEFAULT 0 NOT NULL',
     session_version: 'INTEGER DEFAULT 1 NOT NULL',
+    active_session: 'TEXT',
+    active_until: 'BIGINT',
+    active_version: 'INTEGER',
     totp_secret: 'TEXT',
     totp_step: 'INTEGER DEFAULT -1 NOT NULL',
     backup_hash: 'TEXT',
@@ -287,11 +290,15 @@ async function initDb() {
     await query(
       'CREATE TABLE IF NOT EXISTS account_codes (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, purpose TEXT NOT NULL, digest TEXT NOT NULL, expires TEXT NOT NULL)',
     );
+    await query("DELETE FROM account_codes WHERE purpose IN ('reset', 'recover-account')");
     await query(
-      'CREATE TABLE IF NOT EXISTS recovery_notices(user_id INTEGER NOT NULL, created TEXT NOT NULL, completed_by TEXT)',
+      'CREATE TABLE IF NOT EXISTS login_challenges (user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, digest TEXT NOT NULL, expires TEXT NOT NULL, session_version INTEGER NOT NULL)',
     );
     await query(
       'CREATE TABLE IF NOT EXISTS owner_activation (id INTEGER PRIMARY KEY CHECK (id = 1), user_id INTEGER NOT NULL, operator TEXT NOT NULL, completed INTEGER NOT NULL DEFAULT 0)',
+    );
+    await query(
+      'CREATE TABLE IF NOT EXISTS owner_password_reset (id INTEGER PRIMARY KEY CHECK (id = 1), user_id INTEGER NOT NULL, operator TEXT NOT NULL, session_version INTEGER NOT NULL, completed INTEGER NOT NULL DEFAULT 0)',
     );
     await query(
       'CREATE TABLE IF NOT EXISTS security_events (actor TEXT NOT NULL, subject TEXT NOT NULL, action TEXT NOT NULL, occurred TEXT NOT NULL)',
@@ -304,7 +311,7 @@ async function initDb() {
       await query('ALTER TABLE users DROP COLUMN keys_json');
     }
     const pendingEnrollment = await query(
-      'UPDATE users SET pending=1, session_version=session_version+1 WHERE pending=0 AND totp_secret IS NULL RETURNING username',
+      "UPDATE users SET pending=1, session_version=session_version+1 WHERE pending=0 AND totp_secret IS NULL AND (role='MC' OR password='!') RETURNING username",
     );
     for (const user of pendingEnrollment) {
       await query('INSERT INTO security_events(actor,subject,action,occurred) VALUES(?,?,?,?)', [

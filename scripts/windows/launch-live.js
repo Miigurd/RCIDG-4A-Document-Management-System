@@ -9,7 +9,7 @@ const listener = net.createServer(socket => {
   socket.setEncoding('utf8');
   socket.on('data', chunk => { url += chunk; });
   socket.on('end', () => {
-    if (/^https?:\/\/[a-z\d.-]+(?::\d+)?$/i.test(url)) console.log(url);
+    if (url === 'NO_ZEROTIER_URL' || /^https?:\/\/[a-z\d.-]+(?::\d+)?$/i.test(url)) console.log(url);
     clearTimeout(timeout);
     listener.close();
   });

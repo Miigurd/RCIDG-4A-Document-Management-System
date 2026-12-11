@@ -1,7 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const os = require('node:os');
-const { applyNetworkMode, transportOptions } = require('./lib/transport');
+const { applyNetworkMode, startupUrl, transportOptions } = require('./lib/transport');
 const live = process.argv.includes('--live');
 if (live) process.env.NODE_ENV = 'production';
 const express = require('express');
@@ -192,6 +191,7 @@ function signToken(user) {
   return jwt.sign(
     {
       id: user.id,
+      sid: user.sid,
       session_version: user.session_version,
       username: user.username,
       role: user.role,
@@ -206,12 +206,12 @@ async function verifiedSession(token) {
   const claims = jwt.verify(token, jwtSecret);
   const u = claims.id && (await db.getUserById(claims.id));
   if (
-    !security.enabled(u) ||
+    !security.canSignIn(u) ||
+    !security.sessionActive(u) || claims.sid !== u.active_session ||
     claims.session_version !== u.session_version ||
     claims.role !== u.role ||
     claims.username !== u.username ||
-    claims.section !== u.section ||
-    !u.totp_secret
+    claims.section !== u.section
   )
     throw new Error('Session expired');
   return claims;
@@ -468,6 +468,7 @@ function validAccountSection(value) {
 }
 security.install({
   validAccountSection, app, auth: authMiddleware, mc: requireRole(['MC']),
+  verifyToken: token => jwt.verify(token, jwtSecret),
   limiter: [loginLimiter, credentialAccountLimiter], sign: signToken, disconnect: disconnectUser,
 });
 
@@ -1214,7 +1215,7 @@ app.put(
       const enabled = isActive === undefined ? security.active(target) : Boolean(isActive);
       if (id === req.user.id && (!enabled || nextRole !== target.role))
         return { error: 'Cannot disable or change your own role' };
-      const pending = target.pending;
+      const pending = nextRole === 'MC' && !target.totp_secret ? 1 : target.pending;
       await q(
         'UPDATE users SET username=?,role=?,section=?,isActive=?,pending=?,updatedAt=?,session_version=session_version+1 WHERE id=?',
         [name, nextRole, nextSection, enabled, pending, new Date().toISOString(), id],
@@ -1255,6 +1256,7 @@ app.delete(
       )
         throw Object.assign(new Error('Sign in again'), { status: 401 });
       await q('DELETE FROM account_codes WHERE user_id=?', [target.id]);
+    await q('DELETE FROM login_challenges WHERE user_id=?', [target.id]);
       await q('DELETE FROM users WHERE id=?', [target.id]);
       await security.audit(q, req.user.username, target.username, 'account deleted');
     });
@@ -1358,20 +1360,12 @@ async function startServer() {
   }
   
   const boundPort = server.address().port;
-  console.log(`API listening on ${host}:${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
-  if (origin) console.log(`DMS URL: ${origin.origin}`);
-  else console.log(`Local:   http://localhost:${boundPort}`);
-  const addresses = Object.values(os.networkInterfaces()).flat()
-    .filter(entry => entry && entry.family === 'IPv4' && !entry.internal)
-    .map(entry => entry.address);
-  for (const address of origin || host !== '0.0.0.0' ? [] : new Set(addresses)) {
-    console.log(`Network: http://${address}:${boundPort}`);
-  }
-  if (!addresses.length) console.log('Network: no active IPv4 network address');
+  const launchUrl = startupUrl(host, boundPort, origin);
+  console.log(`API listening on port ${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
+  console.log(launchUrl ? `DMS URL: ${launchUrl}` : 'DMS URL unavailable. No ZeroTier IPv4 address matches the listener.');
   if (live && process.env.DMS_LAUNCH_PIPE) {
     const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
-    const launchUrl = origin?.origin || `http://${host === '0.0.0.0' ? addresses[0] || 'localhost' : 'localhost'}:${boundPort}`;
-    notice.on('connect', () => notice.end(launchUrl));
+    notice.on('connect', () => notice.end(launchUrl || 'NO_ZEROTIER_URL'));
     // The launcher closes its pipe after the first start. Watch restarts run independently.
     notice.on('error', () => {});
   }

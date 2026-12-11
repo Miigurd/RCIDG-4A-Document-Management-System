@@ -65,4 +65,7 @@ async function retireDefaultPasswords() {
     });
   }
 }
-module.exports = { seedUsers, retireDefaultPasswords };
+const shippedPasswords = new Set(DEFAULT_USERS.map(user => user.password));
+const isShippedPassword = value => shippedPasswords.has(value);
+
+module.exports = { seedUsers, retireDefaultPasswords, isShippedPassword };
