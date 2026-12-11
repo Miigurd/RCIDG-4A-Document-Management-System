@@ -1304,6 +1304,17 @@ app.use((err, req, res, next) => {
 let server;
 let io;
 
+function reportLaunchResult(result) {
+  if (!live || !process.env.DMS_LAUNCH_PIPE) return;
+  return new Promise(resolve => {
+    const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
+    notice.once('connect', () => notice.end(result));
+    // A watch restart may run after the launcher has closed its pipe.
+    notice.on('error', () => {});
+    notice.once('close', resolve);
+  });
+}
+
 async function startServer() {
   require('./lib/totp').encryptionKey();
   const { host, origin, createListener } = transportOptions(process.env, __dirname);
@@ -1363,12 +1374,7 @@ async function startServer() {
   const launchUrl = startupUrl(host, boundPort, origin);
   console.log(`API listening on port ${boundPort} using ${isSqlite ? 'SQLite' : 'Postgres'}`);
   console.log(launchUrl ? `DMS URL: ${launchUrl}` : 'DMS URL unavailable. No ZeroTier IPv4 address matches the listener.');
-  if (live && process.env.DMS_LAUNCH_PIPE) {
-    const notice = require('node:net').connect(process.env.DMS_LAUNCH_PIPE);
-    notice.on('connect', () => notice.end(launchUrl || 'NO_ZEROTIER_URL'));
-    // The launcher closes its pipe after the first start. Watch restarts run independently.
-    notice.on('error', () => {});
-  }
+  reportLaunchResult(launchUrl || 'NO_ZEROTIER_URL');
 
   // Initialize Socket.IO
   io = new Server(server, {
@@ -1446,6 +1452,7 @@ if (process.env.NODE_ENV !== 'test') {
     console.error(error.code === 'EADDRINUSE'
       ? `The DMS cannot start because ${error.address}:${error.port} is in use. Stop the other listener or choose a different port.`
       : error.message);
+    await reportLaunchResult('startup-failed');
     if (server?.listening) await new Promise(resolve => server.close(resolve));
     await db.closeDb();
     process.exitCode = 1;
