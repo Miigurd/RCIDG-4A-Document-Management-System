@@ -9,7 +9,7 @@ function focusCode(input) {
 }
 
 export default function LoginPage({
-  officeName = 'RCIDG 4A',
+  officeName = 'DMS',
   username,
   setUsername,
   loginPassword,

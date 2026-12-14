@@ -6,7 +6,7 @@ import AuthenticatorSettings from './AuthenticatorSettings';
 
 export default function Sidebar({
   navItems, activeSection, setActiveSection, isMc, currentUser, authToken, handleLogout,
-  onPasswordChanged, onAuthenticatorChanged, officeName = 'RCIDG 4A',
+  onPasswordChanged, onAuthenticatorChanged, officeName = 'DMS',
 }) {
   const logoutDialog = useRef(null);
   const authenticatorEnabled = isMc || currentUser?.authenticatorEnabled !== false;

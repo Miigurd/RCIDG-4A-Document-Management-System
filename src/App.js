@@ -24,15 +24,16 @@ import ExportSignatoriesModal from './components/ExportSignatoriesModal';
 const PASSWORD_SAVED_NOTICE = 'Password saved. Sign in with your new password.';
 
 function App() {
-  const [officeName, setOfficeName] = useState('RCIDG 4A');
+  const [office, setOffice] = useState(null);
+  const officeName = office?.displayName || 'DMS';
   useEffect(() => {
     const controller = new AbortController();
     fetch(API_BASE + '/config/office', { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(office => {
-        if (typeof office?.displayName === 'string' && office.displayName) setOfficeName(office.displayName);
+        if (typeof office?.displayName === 'string' && office.displayName) setOffice(office);
       })
-      .catch(() => {}); // Keep regional branding when the backend is unavailable.
+      .catch(() => {}); // Stay neutral until the host supplies a profile.
     return () => controller.abort();
   }, []);
 
@@ -90,7 +91,7 @@ function App() {
     handleExportCsv,
     handleExportExcel,
     refreshRecords,
-  } = useRecords({ authToken, currentUser, isMc, showToast });
+  } = useRecords({ authToken, currentUser, isMc, showToast, office });
 
   const {
     search, setSearch,
@@ -246,9 +247,9 @@ function App() {
               setSortOrder={setSortOrder}
               records={records}
               displayRecords={displayRecords}
-              onOpenSignatoriesModal={() => setIsSignatoriesModalOpen(true)}
+              onOpenSignatoriesModal={office ? () => setIsSignatoriesModalOpen(true) : undefined}
               handleExportCsv={handleExportCsv}
-              handleExportExcel={handleExportExcel}
+              handleExportExcel={office?.features?.excelExport === true ? handleExportExcel : undefined}
               refreshRecords={refreshRecords}
               isLoadingRecords={isLoadingRecords}
               onNewRecord={() => setDrawerOpen(true)}

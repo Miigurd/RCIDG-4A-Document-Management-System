@@ -35,7 +35,29 @@ DMS_DATA_MODE=upgrade
 
 Choose `fresh` for first creation, then switch to `upgrade` for subsequent starts. Use `restore` for a move. Both restore and upgrade require a populated SQLite file with DMS records and users tables. Stop both hosts before copying the database, matching WAL if present, and complete uploads directory. Restore the original DMS_TOTP_KEY for enrolled users.
 
-Run `node server/index.js` from the repository root. The host prints its HTTP URL after startup. The API and Socket.IO use the assigned IP and port as their browser origin. The public `/config/office` endpoint returns the office ID and display name. Supported IDs are batangas, cavite, laguna, quezon and rizal.
+Run `node server/index.js` from the repository root. The host prints its HTTP URL after startup. The API and Socket.IO use the assigned IP and port as their browser origin. Open `/config/office` on that host and verify its office ID, display name and feature flags.
+
+## Office setup and targeted updates
+
+Use the same build for all six offices. Enter the ID in the installer’s first configuration prompt or set `DMS_OFFICE_ID` for a source deployment.
+
+| Office | ID | Display name |
+| --- | --- | --- |
+| Headquarters | hq | RCIDG 4A |
+| Cavite | cavite | PCIDT - CAV |
+| Laguna | laguna | PCIDT - LAG |
+| Batangas | batangas | PCIDT - BATS |
+| Rizal | rizal | PCIDT - RZL |
+| Quezon | quezon | PCIDT - QZN |
+
+An upgrade keeps the saved office ID. Verify the ID before deploying, especially on HQ hosts that previously used a provincial ID. An unset ID outside ZeroTier HTTP now displays DMS and receives only shared features. ZeroTier HTTP requires an ID.
+
+For maintainers implementing a province-only change:
+
+1. Add a rule in `server/lib/officePolicy.js`. For example, `customReport: ['batangas']` enables a future report only for Batangas. Use `true` for a shared feature.
+2. Check the resolved flag in the UI and guard its API with `requireOfficeFeature(config.office, 'customReport')` alongside authentication and role checks. Keep the existing behavior for all other offices. Use the same server flag for any background work or data changes specific to that office.
+3. Test the enabled office and at least one excluded office with the same build. Check the profile, screen and direct API response. Confirm excluded offices retain their previous workflow and receive HTTP 403 for the restricted endpoint.
+4. Build one installer. After each upgrade restart DMS, reload the browser and verify the saved office ID and flags. All offices receive the code. Only enabled offices should use the new behavior.
 
 If the original authenticator key is lost, check the source host and its matching backup. An accessible MC can reactivate affected users. If every MC is locked out and owner recovery reports another enrolled MC, keep the restored host offline and refer the case to the DMS administrator with the backup reference and error. Preserve the original database for recovery.
 
@@ -142,7 +164,7 @@ npm run dist:host
 
 The output is `release\<version>\DMS-Host-Setup-x64.exe`, using the version in the root `package.json`. The build downloads the pinned Windows x64 Node.js runtime and checks its SHA-256 hash before staging it with the compiled frontend and locked server dependencies. The package excludes the build machine's configuration, database, and uploads.
 
-On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **RCIDG 4A DMS Host** Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
+On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **DMS Host** (older installations may retain the previous folder name) Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
 
 For a move, stop both hosts and copy the SQLite database, its matching WAL if present, and the complete uploads folder before starting DMS. Keep the source authenticator key in `host.json` if there are enrolled accounts. Run **Start DMS Host** and leave its window open while serving users. The launcher serves HTTP on port 5000 over the selected ZeroTier interface. For the HTTPS deployment, use the hostname and certificate procedure above.
 

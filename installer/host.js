@@ -66,7 +66,8 @@ async function configure(file, existing, hasData) {
   await withPrompt(async ask => {
     let profile = existing;
     if (!existing?.officeId) {
-      const officeId = (await ask('Office (' + Object.keys(offices).join(', ') + '): ')).toLowerCase();
+      for (const [id, name] of Object.entries(offices)) console.log(id + ' = ' + name);
+      const officeId = (await ask('Enter office ID from the left column: ')).toLowerCase();
       if (!Object.hasOwn(offices, officeId)) throw new Error('Select one of the listed offices.');
       const dataMode = (await ask(hasData || existing
         ? 'Existing installation detected. Type restore to adopt the office data: '

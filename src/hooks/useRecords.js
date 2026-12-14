@@ -29,7 +29,16 @@ function sortRecords(list) {
   return Array.isArray(list) ? [...list].sort(compareRecords) : [];
 }
 
-export function useRecords({ authToken, currentUser, isMc, showToast }) {
+export function reportLetterhead(office) {
+  return {
+    title: office.displayName,
+    address: office.features?.regionalLetterhead === true
+      ? 'Camp BGen Vicente P. Lim, Calamba City, Laguna'
+      : null,
+  };
+}
+
+export function useRecords({ authToken, currentUser, isMc, showToast, office }) {
   const [records, setRecords] = useState([]);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoadingRecords, setIsLoadingRecords] = useState(false);
@@ -538,13 +547,14 @@ export function useRecords({ authToken, currentUser, isMc, showToast }) {
 
       y += lineH;
       doc.setFontSize(12);
-      doc.text('REGIONAL FIELD UNIT 4A', textCx, y, { align: 'center' });
+      const { title, address } = reportLetterhead(office);
+      doc.text(title, textCx, y, { align: 'center' });
 
       y += lineH;
       doc.setTextColor(...GRAY_MID);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(10);
-      doc.text('Camp BGen Vicente P. Lim, Calamba City, Laguna', textCx, y, { align: 'center' });
+      if (address) doc.text(address, textCx, y, { align: 'center' });
 
       // Report title (kept separate from letterhead)
       doc.setTextColor(...GRAY_DARK);

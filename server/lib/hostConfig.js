@@ -2,13 +2,7 @@ const path = require('node:path');
 const { applyNetworkMode } = require('./transport');
 
 const serverDir = path.resolve(__dirname, '..');
-const offices = {
-  batangas: 'CIDG Batangas',
-  cavite: 'CIDG Cavite',
-  laguna: 'CIDG Laguna',
-  quezon: 'CIDG Quezon',
-  rizal: 'CIDG Rizal',
-};
+const { offices, officeProfile } = require('./officePolicy');
 
 function storageSettings(env) {
   const mode = env.DMS_DATA_MODE || '';
@@ -30,7 +24,7 @@ function loadHostConfig() {
   applyNetworkMode(env, process.argv);
   const officeId = env.DMS_OFFICE_ID || null;
   const httpHost = env.DMS_NETWORK_MODE === 'zerotier-http';
-  if ((officeId || httpHost) && !Object.hasOwn(offices, officeId)) {
+  if (httpHost && !officeId) {
     throw new Error('Set DMS_OFFICE_ID to one of ' + Object.keys(offices).join(', ') + '.');
   }
   if (httpHost && (!env.DB_MODE || env.DB_MODE === 'sqlite') && !env.DMS_DATA_MODE) {
@@ -42,7 +36,7 @@ function loadHostConfig() {
   require('./totp').encryptionKey();
   return {
     ...storageSettings(env),
-    office: { officeId, displayName: offices[officeId] || 'RCIDG 4A' },
+    office: officeProfile(officeId),
     owner: env.DMS_SYSTEM_OWNER?.trim().toLowerCase(),
     officers: (env.DMS_RECOVERY_OFFICERS || '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean),
   };

@@ -18,6 +18,7 @@ function reportConfigError(error) {
 }
 if (live) process.once('uncaughtException', reportConfigError);
 const config = require('./lib/hostConfig').loadHostConfig();
+const { requireOfficeFeature } = require('./lib/officePolicy');
 if (live) process.off('uncaughtException', reportConfigError);
 
 const { db, initDb, isSqlite } = require('./lib/db');
@@ -99,7 +100,7 @@ app.use((req, res, next) => {
 });
 
 const { uploadDir } = config;
-app.get('/config/office', (req, res) => res.json(config.office));
+app.get('/config/office', (req, res) => res.set('Cache-Control', 'no-store').json(config.office));
 
 // Convert D-Mon-YY / DD-Mon-YY / DD-Mon-YYYY → YYYY-MM-DD; leaves ISO dates and blanks untouched
 const MONTH_NUM = {
@@ -934,7 +935,7 @@ app.delete('/records/:id/file', authMiddleware, denyViewer, async (req, res) => 
   res.json(updated);
 });
 
-app.post('/export', authMiddleware, async (req, res) => {
+app.post('/export', authMiddleware, requireOfficeFeature(config.office, 'excelExport'), async (req, res) => {
   const { section } = req.body;
   let recordFilter = {};
   if (req.user.role === 'SECTION') {

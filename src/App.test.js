@@ -6,6 +6,7 @@
 import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
+import { reportLetterhead } from './hooks/useRecords';
 import { resumeOnReload, tabSession } from './hooks/useAuth';
 import UserManagement from './components/UserManagement';
 
@@ -33,9 +34,25 @@ beforeEach(() => {
 
 describe('App Component - Initial Render', () => {
   test('shows the office name supplied by the host', async () => {
-    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'CIDG Batangas' }) });
+    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'PCIDT - BATS' }) });
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'CIDG Batangas' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'PCIDT - BATS' })).toBeInTheDocument();
+  });
+
+  test.each([true, false])('dashboard follows host Excel setting %s', async excelExport => {
+    storeSession();
+    const office = { displayName: 'PCIDT - RZL', features: { excelExport } };
+    fetchOffice.mockResolvedValue({ ok: true, json: async () => office });
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: office.displayName })).toBeInTheDocument();
+    expect(!!screen.queryByRole('button', { name: 'Export Excel' })).toBe(excelExport);
+    expect(screen.getByRole('button', { name: 'Export PDF' })).toBeInTheDocument();
+    expect(reportLetterhead(office)).toEqual({ title: office.displayName, address: null });
+  });
+
+  test('HQ retains the regional address in its PDF header', () => {
+    expect(reportLetterhead({ displayName: 'RCIDG 4A', features: { regionalLetterhead: true } }))
+      .toEqual({ title: 'RCIDG 4A', address: expect.stringContaining('Calamba City') });
   });
 
   test('closing the page releases the session and a reopened app requires sign-in', async () => {
@@ -70,7 +87,7 @@ describe('App Component - Initial Render', () => {
 
   test('renders login screen when not authenticated', () => {
     render(<App />);
-    expect(screen.getByRole('heading', { name: /rcidg 4a/i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'DMS' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /sign in/i })).toBeInTheDocument();
   });
 
@@ -773,7 +790,7 @@ describe('Accessibility', () => {
   test('headings are properly structured', () => {
     render(<App />);
     
-    const mainHeading = screen.getByRole('heading', { name: /rcidg 4a/i });
+    const mainHeading = screen.getByRole('heading', { name: 'DMS' });
     expect(mainHeading).toBeInTheDocument();
   });
 });

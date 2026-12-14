@@ -14,13 +14,41 @@ test.each(['restore', 'upgrade'])('%s refuses a missing database before SQLite c
   }
 });
 
-test('the public office profile contains only the validated ID and display name', () => {
-  process.env.DMS_OFFICE_ID = 'batangas';
+test.each([
+  ['hq', 'RCIDG 4A'],
+  ['cavite', 'PCIDT - CAV'],
+  ['laguna', 'PCIDT - LAG'],
+  ['batangas', 'PCIDT - BATS'],
+  ['rizal', 'PCIDT - RZL'],
+  ['quezon', 'PCIDT - QZN'],
+])('public profile for %s exposes only branding and resolved flags', (officeId, displayName) => {
+  process.env.DMS_OFFICE_ID = officeId;
   try {
-    expect(loadHostConfig().office).toEqual({ officeId: 'batangas', displayName: 'CIDG Batangas' });
+    expect(loadHostConfig().office).toEqual({
+      officeId, displayName, features: { regionalLetterhead: officeId === 'hq', excelExport: true },
+    });
     process.env.DMS_OFFICE_ID = 'unknown';
     expect(loadHostConfig).toThrow(/DMS_OFFICE_ID/);
   } finally {
     delete process.env.DMS_OFFICE_ID;
   }
+});
+
+test('an unconfigured development host gets no HQ features', () => {
+  expect(loadHostConfig().office).toMatchObject({
+    displayName: 'DMS', features: { regionalLetterhead: false },
+  });
+});
+
+test('the server ignores client attempts to change the office or enable a feature', async () => {
+  const { officeProfile, requireOfficeFeature } = require('../lib/officePolicy');
+  const request = require('supertest');
+  const app = require('express')();
+  const profile = officeProfile('laguna');
+  for (const feature of ['regionalLetterhead', 'unknown', 'excelExport']) {
+    app.post('/' + feature, requireOfficeFeature(profile, feature), (req, res) => res.sendStatus(204));
+  }
+  await request(app).post('/regionalLetterhead?officeId=hq').send({ regionalLetterhead: true }).expect(403);
+  await request(app).post('/unknown').expect(403);
+  await request(app).post('/excelExport').expect(204);
 });

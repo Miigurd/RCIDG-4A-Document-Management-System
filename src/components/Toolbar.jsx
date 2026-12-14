@@ -212,15 +212,19 @@ export default function Toolbar({
           {isLoadingRecords ? 'Refreshing…' : 'Refresh'}
         </button>
         <div className="toolbar__exports">
-          <button type="button" onClick={onOpenSignatoriesModal}>
-            Export PDF
-          </button>
+          {onOpenSignatoriesModal && (
+            <button type="button" onClick={onOpenSignatoriesModal}>
+              Export PDF
+            </button>
+          )}
           <button type="button" onClick={handleExportCsv}>
             Export CSV
           </button>
-          <button type="button" onClick={handleExportExcel}>
-            Export Excel
-          </button>
+          {handleExportExcel && (
+            <button type="button" onClick={handleExportExcel}>
+              Export Excel
+            </button>
+          )}
         </div>
       </div>
 
