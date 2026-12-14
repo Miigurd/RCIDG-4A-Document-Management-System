@@ -9,6 +9,21 @@ const interfaces = {
   ],
 };
 
+test('HTTP deployment derives the single permitted origin from the ZeroTier address', () => {
+  const env = { DMS_NETWORK_MODE: 'zerotier-http', DMS_BIND_HOST: '172.24.244.40' };
+  applyNetworkMode(env, []);
+  expect(env.NODE_ENV).toBe('production');
+  expect(env.ALLOWED_ORIGINS).toBe('http://172.24.244.40:5000');
+  const options = transportOptions(env, __dirname, interfaces);
+  expect(options.host).toBe(env.DMS_BIND_HOST);
+  expect(options.origin.origin).toBe(env.ALLOWED_ORIGINS);
+  expect(options.createListener).toBeNull();
+  env.DMS_BIND_HOST = '10.163.253.16';
+  expect(() => transportOptions(env, __dirname, interfaces)).toThrow(/local ZeroTier/);
+  env.PORT = '5050';
+  expect(() => applyNetworkMode(env, [])).toThrow(/5000/);
+});
+
 test('startup advertises only a ZeroTier IPv4 address for a network listener', () => {
   expect(startupUrl('0.0.0.0', 5000, null, interfaces)).toBe('http://172.24.244.40:5000');
   expect(startupUrl('172.24.244.40', 5001, null, interfaces)).toBe('http://172.24.244.40:5001');
