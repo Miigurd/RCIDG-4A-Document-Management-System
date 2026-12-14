@@ -20,6 +20,25 @@ node -p "require('node:crypto').randomBytes(32).toString('base64')"
 
 Set `JWT_SECRET` to the generated hex value and `DMS_TOTP_KEY` to the generated base64 value in `server/.env`. Keep the authenticator encryption key stable and back it up securely alongside your deployment secrets. Use an existing installation's configuration when restoring its data. The example uses SQLite. To use PostgreSQL, set `DB_MODE=postgres` and the `PG_*` connection settings. Configure `ALLOWED_ORIGINS` for the addresses used by clients.
 
+## HTTP over ZeroTier
+
+For an IP-based host, build the frontend with `npm run build`. Set the following in `server/.env` alongside the installation's keys, absolute data paths, and Windows recovery identities. Replace the example address and office with the assigned values.
+
+```dotenv
+DMS_NETWORK_MODE=zerotier-http
+DMS_BIND_HOST=172.24.244.10
+PORT=5000
+DMS_OFFICE_ID=batangas
+DB_MODE=sqlite
+DMS_DATA_MODE=upgrade
+```
+
+Choose `fresh` for first creation, then switch to `upgrade` for subsequent starts. Use `restore` for a move. Both restore and upgrade require a populated SQLite file with DMS records and users tables. Stop both hosts before copying the database, matching WAL if present, and complete uploads directory. Restore the original DMS_TOTP_KEY for enrolled users.
+
+Run `node server/index.js` from the repository root. The host prints its HTTP URL after startup. The API and Socket.IO use the assigned IP and port as their browser origin. The public `/config/office` endpoint returns the office ID and display name. Supported IDs are batangas, cavite, laguna, quezon and rizal.
+
+If the original authenticator key is lost, check the source host and its matching backup. An accessible MC can reactivate affected users. If every MC is locked out and owner recovery reports another enrolled MC, keep the restored host offline and refer the case to the DMS administrator with the backup reference and error. Preserve the original database for recovery.
+
 ## ZeroTier-only HTTPS deployment
 
 Authorize the DMS server and client computers on the private ZeroTier network. Assign the server a stable managed IPv4 address. Resolve a private DNS hostname to that managed address using internal DNS or a client hosts entry. Use a certificate whose subject alternative name covers the hostname and whose issuer is trusted by each client. A private CA can issue this certificate with no public domain registration. Install its public trust certificate on the authorized clients through your organization’s approved process. Configure the final hostname before sending production invitations.
@@ -111,3 +130,22 @@ npm run dist
 The desktop app uses Electron's per-user data directory. A Windows distribution built from a populated backend carries its local configuration, database and uploads for first launch. Use a clean, separately configured backend when preparing a distribution for another installation. Stop the backend before packaging a populated database.
 
 Windows update scripts pull from `origin/main`. Configure the intended remote before using those scripts. Running the setup or shortcut scripts explicitly selects this installation for that workflow.
+
+### Inno Setup installer for a Windows ZeroTier host
+
+On the x64 Windows build machine, install Node.js 22, PowerShell 7, and Inno Setup, then run:
+
+```powershell
+npm ci
+npm run dist:host
+```
+
+The output is `release\<version>\DMS-Host-Setup-x64.exe`, using the version in the root `package.json`. The build downloads the pinned Windows x64 Node.js runtime and checks its SHA-256 hash before staging it with the compiled frontend and locked server dependencies. The package excludes the build machine's configuration, database, and uploads.
+
+On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **RCIDG 4A DMS Host** Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
+
+For a move, stop both hosts and copy the SQLite database, its matching WAL if present, and the complete uploads folder before starting DMS. Keep the source authenticator key in `host.json` if there are enrolled accounts. Run **Start DMS Host** and leave its window open while serving users. The launcher serves HTTP on port 5000 over the selected ZeroTier interface. For the HTTPS deployment, use the hostname and certificate procedure above.
+
+If Windows Firewall blocks other ZeroTier devices, run the installed `enable-zerotier-access.ps1` from an elevated PowerShell with `-Address <host ZeroTier IPv4>`. Clients join ZeroTier and open the URL printed by the host. They do not install DMS or Node.js.
+
+For an empty database, use **Set Up First MC Account** to issue the initial activation code, then use **Activate Account** in the browser. The installer keeps `host.json`, the SQLite database, and uploads under `%LOCALAPPDATA%\RCIDG-4A-DMS-Host`. Keep that folder backed up securely and retain its original authenticator key when restoring an enrolled database. Back up SQLite with the server stopped or with an online backup. Close the host window before installing an update.

@@ -6,7 +6,7 @@ import AuthenticatorSettings from './AuthenticatorSettings';
 
 export default function Sidebar({
   navItems, activeSection, setActiveSection, isMc, currentUser, authToken, handleLogout,
-  onPasswordChanged, onAuthenticatorChanged,
+  onPasswordChanged, onAuthenticatorChanged, officeName = 'RCIDG 4A',
 }) {
   const logoutDialog = useRef(null);
   const authenticatorEnabled = isMc || currentUser?.authenticatorEnabled !== false;
@@ -14,10 +14,10 @@ export default function Sidebar({
     <aside className="sidebar" aria-label="Dashboard Sidebar">
       <div className="sidebar__brand">
         <div className="seal-wrap">
-          <img className="sidebar__seal" src={logo} alt="RCIDG 4A Seal" />
+          <img className="sidebar__seal" src={logo} alt="CIDG Seal" />
         </div>
         <div>
-          <h2>RCIDG 4A</h2>
+          <h2>{officeName}</h2>
           <span>Document Management System</span>
         </div>
       </div>

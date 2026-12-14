@@ -4,7 +4,7 @@ const sqlite3 = require('sqlite3').verbose();
 const { Pool } = require('pg');
 
 const isSqlite = (process.env.DB_MODE || 'sqlite') === 'sqlite';
-const sqlitePath = path.resolve(__dirname, '..', process.env.SQLITE_PATH || './data/dms.sqlite');
+const { sqlitePath, requireExisting } = require('./hostConfig').storageSettings(process.env);
 
 let sqliteDb;
 let pgPool;
@@ -18,8 +18,25 @@ function ensureDir() {
 
 async function initDb() {
   if (isSqlite) {
-    ensureDir();
-    sqliteDb = new sqlite3.Database(sqlitePath);
+    if (requireExisting) {
+      const file = fs.statSync(sqlitePath, { throwIfNoEntry: false });
+      if (!file?.isFile() || !file.size) {
+        throw new Error('Restore or upgrade requires an existing SQLite database at ' + sqlitePath);
+      }
+    } else {
+      ensureDir();
+    }
+    const flags = sqlite3.OPEN_READWRITE | sqlite3.OPEN_FULLMUTEX | (requireExisting ? 0 : sqlite3.OPEN_CREATE);
+    sqliteDb = await new Promise((resolve, reject) => {
+      const connection = new sqlite3.Database(sqlitePath, flags, error => {
+        if (error) reject(error);
+        else resolve(connection);
+      });
+    });
+    if (requireExisting) {
+      const tables = await allSqlite("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('records','users')");
+      if (tables.length !== 2) throw new Error('Expected DMS records and users tables at ' + sqlitePath);
+    }
     // Enable WAL mode for better concurrent-read performance and crash safety
     await runSqlite('PRAGMA journal_mode=WAL;');
     await runSqlite('PRAGMA synchronous=NORMAL;');

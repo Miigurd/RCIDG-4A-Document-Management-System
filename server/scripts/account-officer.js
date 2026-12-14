@@ -1,5 +1,5 @@
 // Run on the administrative host with the installation's database configuration.
-require('dotenv').config({ path: require('path').join(__dirname, '../.env') });
+const config = require('../lib/hostConfig').loadHostConfig();
 const { db, initDb, isSqlite } = require('../lib/db');
 const { issue, reactivate, audit, lockedUser, active } = require('../lib/accountSecurity');
 const os = require('node:os');
@@ -21,16 +21,13 @@ async function main() {
           .trim()
           .toLowerCase()
       : os.userInfo().username;
-  const allowed = (process.env.DMS_RECOVERY_OFFICERS || '')
-    .split(',')
-    .map((value) => value.trim().toLowerCase())
-    .filter(Boolean);
   if (ownerActions.includes(action)) {
-    if (operator.toLowerCase() !== process.env.DMS_SYSTEM_OWNER?.trim().toLowerCase())
+    if (operator.toLowerCase() !== config.owner)
       throw Error('This OS identity is not the configured DMS system owner.');
-  } else if (!allowed.includes(operator.toLowerCase())) {
+  } else if (!config.officers.includes(operator.toLowerCase())) {
     throw Error('This OS identity is not a designated recovery officer.');
   }
+  if (isSqlite) console.log('SQLite database:', config.sqlitePath);
   await initDb();
   const result = await performAction(action, username, reference, operator);
   console.log(result);

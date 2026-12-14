@@ -67,13 +67,22 @@ function applyNetworkMode(env, args) {
     return;
   }
   if (args.includes('--zerotier')) env.DMS_NETWORK_MODE = 'zerotier';
-  if (env.DMS_NETWORK_MODE === 'zerotier') {
+  if (env.DMS_NETWORK_MODE === 'zerotier-http') {
+    if (env.PORT && env.PORT !== '5000') throw new Error('ZeroTier HTTP requires PORT=5000.');
+    env.PORT = '5000';
+    env.DMS_ORIGIN = `http://${env.DMS_BIND_HOST}:5000`;
+  }
+  if (['zerotier', 'zerotier-http'].includes(env.DMS_NETWORK_MODE)) {
     env.NODE_ENV = 'production';
     env.ALLOWED_ORIGINS = env.DMS_ORIGIN || '';
   }
 }
 
 function transportOptions(env, serverDir, interfaces) {
+  if (env.DMS_NETWORK_MODE === 'zerotier-http') {
+    const host = zeroTierAddress(env.DMS_BIND_HOST, interfaces);
+    return { host, origin: new URL(`http://${host}:5000`), createListener: null };
+  }
   const origin = configuredOrigin(env.DMS_ORIGIN);
   const host = env.DMS_BIND_HOST || '127.0.0.1';
   const certPath = env.DMS_TLS_CERT;

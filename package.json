@@ -22,7 +22,8 @@
     "eject": "react-scripts eject",
     "electron": "electron .",
     "electron-dev": "npm run build && electron .",
-    "dist": "npm run build && electron-builder --config desktop/electron-builder.cjs"
+    "dist": "npm run build && electron-builder --config desktop/electron-builder.cjs",
+    "dist:host": "node scripts/build-host.js"
   },
   "eslintConfig": {
     "extends": [

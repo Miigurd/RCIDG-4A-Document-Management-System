@@ -1,6 +1,6 @@
 const path = require('path');
 const fs = require('fs');
-const { applyNetworkMode, startupUrl, transportOptions } = require('./lib/transport');
+const { startupUrl, transportOptions } = require('./lib/transport');
 const live = process.argv.includes('--live');
 if (live) process.env.NODE_ENV = 'production';
 const express = require('express');
@@ -12,8 +12,13 @@ const ExcelJS = require('exceljs');
 const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
-applyNetworkMode(process.env, process.argv);
+function reportConfigError(error) {
+  console.error(error.message);
+  Promise.resolve(reportLaunchResult('startup-failed')).finally(() => process.exit(1));
+}
+if (live) process.once('uncaughtException', reportConfigError);
+const config = require('./lib/hostConfig').loadHostConfig();
+if (live) process.off('uncaughtException', reportConfigError);
 
 const { db, initDb, isSqlite } = require('./lib/db');
 const { seedUsers, retireDefaultPasswords } = require('./lib/seedUsers');
@@ -93,10 +98,8 @@ app.use((req, res, next) => {
   return apiLimiter(req, res, next);
 });
 
-const uploadDir = path.resolve(__dirname, process.env.UPLOAD_DIR || './uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+const { uploadDir } = config;
+app.get('/config/office', (req, res) => res.json(config.office));
 
 // Convert D-Mon-YY / DD-Mon-YY / DD-Mon-YYYY → YYYY-MM-DD; leaves ISO dates and blanks untouched
 const MONTH_NUM = {
@@ -158,11 +161,6 @@ const upload = multer({
 
 const jwtSecret = process.env.JWT_SECRET || 'change-me';
 
-// Safety guard: refuse to start with the default insecure secret in production
-if (process.env.NODE_ENV === 'production' && jwtSecret === 'change-me') {
-  console.error('FATAL: JWT_SECRET is not set. Set a strong secret in your .env file before running in production.');
-  process.exit(1);
-}
 if (jwtSecret === 'change-me') {
   console.warn('WARNING: JWT_SECRET is using the default insecure value. Set JWT_SECRET in your .env file.');
 }
@@ -1318,23 +1316,20 @@ function reportLaunchResult(result) {
 }
 
 async function startServer() {
-  require('./lib/totp').encryptionKey();
   const { host, origin, createListener } = transportOptions(process.env, __dirname);
-  const listener = createListener?.(app);
+  // Reserve the address before migrating data. Serve requests only after initialization.
+  const starting = (req, res) => res.writeHead(503, { Connection: 'close' }).end();
+  const listener = createListener?.(starting);
   const buildPath = process.env.DMS_BUILD_DIR || path.join(__dirname, '..', 'build');
-  if (!live && process.env.DMS_NETWORK_MODE === 'zerotier' && !fs.existsSync(path.join(buildPath, 'index.html'))) {
+  if (!live && ['zerotier', 'zerotier-http'].includes(process.env.DMS_NETWORK_MODE) && !fs.existsSync(path.join(buildPath, 'index.html'))) {
     throw new Error('Build the frontend with npm run build before starting ZeroTier deployment.');
   }
-  await initDb();
-  const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
-  if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers({ pending: demoUsers });
-  else await retireDefaultPasswords();
   const port = Number(process.env.PORT || 5000);
   const allowedOrigins = process.env.ALLOWED_ORIGINS
     ? process.env.ALLOWED_ORIGINS.split(',').map((origin) => origin.trim()).filter(Boolean)
     : ['http://localhost:3000', 'http://localhost:5000'];
   
-  server = listener || require('node:http').createServer(app);
+  server = listener || require('node:http').createServer(starting);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(port, host, () => {
@@ -1342,6 +1337,20 @@ async function startServer() {
       resolve();
     });
   });
+
+  try {
+    await initDb();
+    fs.mkdirSync(uploadDir, { recursive: true });
+    if (isSqlite) console.log('SQLite database:', config.sqlitePath);
+    const demoUsers = process.env.NODE_ENV === 'development' && process.env.DMS_SEED_DEMO_USERS === 'true';
+    if (process.env.NODE_ENV === 'test' || demoUsers) await seedUsers({ pending: demoUsers });
+    else await retireDefaultPasswords();
+  } catch (error) {
+    server.close();
+    throw error;
+  }
+  server.off('request', starting);
+  server.on('request', app);
 
   // Serve React build files in production (after all API routes)
   const sendLiveIndex = live && require('../scripts/live-frontend')(app, express);
@@ -1380,6 +1389,10 @@ async function startServer() {
 
   // Initialize Socket.IO
   io = new Server(server, {
+    allowRequest: (req, done) => {
+      const restricted = process.env.DMS_NETWORK_MODE === 'zerotier-http';
+      done(null, !restricted || !req.headers.origin || allowedOrigins.includes(req.headers.origin));
+    },
     cors: {
       origin: allowedOrigins,
       credentials: true
@@ -1450,7 +1463,13 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Only start server if not in test mode
 if (process.env.NODE_ENV !== 'test') {
-  startServer().catch(async error => {
+  startServer().then(() => {
+    if (!process.argv.includes('--installed-host') || !process.send) return;
+    process.on('message', message => {
+      if (message === 'dms-host-stop') gracefulShutdown('launcher shutdown');
+    });
+    process.send('dms-host-ready');
+  }).catch(async error => {
     console.error(error.code === 'EADDRINUSE'
       ? `The DMS cannot start because ${error.address}:${error.port} is in use. Stop the other listener or choose a different port.`
       : error.message);
