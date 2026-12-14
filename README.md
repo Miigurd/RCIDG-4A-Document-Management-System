@@ -130,3 +130,22 @@ npm run dist
 The desktop app uses Electron's per-user data directory. A Windows distribution built from a populated backend carries its local configuration, database and uploads for first launch. Use a clean, separately configured backend when preparing a distribution for another installation. Stop the backend before packaging a populated database.
 
 Windows update scripts pull from `origin/main`. Configure the intended remote before using those scripts. Running the setup or shortcut scripts explicitly selects this installation for that workflow.
+
+### Inno Setup installer for a Windows ZeroTier host
+
+On the x64 Windows build machine, install Node.js 22, PowerShell 7, and Inno Setup, then run:
+
+```powershell
+npm ci
+npm run dist:host
+```
+
+The output is `release\<version>\DMS-Host-Setup-x64.exe`, using the version in the root `package.json`. The build downloads the pinned Windows x64 Node.js runtime and checks its SHA-256 hash before staging it with the compiled frontend and locked server dependencies. The package excludes the build machine's configuration, database, and uploads.
+
+On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **RCIDG 4A DMS Host** Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
+
+For a move, stop both hosts and copy the SQLite database, its matching WAL if present, and the complete uploads folder before starting DMS. Keep the source authenticator key in `host.json` if there are enrolled accounts. Run **Start DMS Host** and leave its window open while serving users. The launcher serves HTTP on port 5000 over the selected ZeroTier interface. For the HTTPS deployment, use the hostname and certificate procedure above.
+
+If Windows Firewall blocks other ZeroTier devices, run the installed `enable-zerotier-access.ps1` from an elevated PowerShell with `-Address <host ZeroTier IPv4>`. Clients join ZeroTier and open the URL printed by the host. They do not install DMS or Node.js.
+
+For an empty database, use **Set Up First MC Account** to issue the initial activation code, then use **Activate Account** in the browser. The installer keeps `host.json`, the SQLite database, and uploads under `%LOCALAPPDATA%\RCIDG-4A-DMS-Host`. Keep that folder backed up securely and retain its original authenticator key when restoring an enrolled database. Back up SQLite with the server stopped or with an online backup. Close the host window before installing an update.

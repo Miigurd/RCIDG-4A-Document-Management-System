@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
 import './App.css';
 
-import { SECTION_LABELS, MC_NAV_ITEMS, VIEWER_NAV_ITEMS, DEFAULT_FROM, RECEIVED_BY, parseSections } from './constants';
+import { API_BASE, SECTION_LABELS, MC_NAV_ITEMS, VIEWER_NAV_ITEMS, DEFAULT_FROM, RECEIVED_BY, parseSections } from './constants';
 import { useToast } from './hooks/useToast';
 import { useAuth, tabSession } from './hooks/useAuth';
 import { useRecords } from './hooks/useRecords';
@@ -24,6 +24,18 @@ import ExportSignatoriesModal from './components/ExportSignatoriesModal';
 const PASSWORD_SAVED_NOTICE = 'Password saved. Sign in with your new password.';
 
 function App() {
+  const [officeName, setOfficeName] = useState('RCIDG 4A');
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(API_BASE + '/config/office', { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(office => {
+        if (typeof office?.displayName === 'string' && office.displayName) setOfficeName(office.displayName);
+      })
+      .catch(() => {}); // Keep regional branding when the backend is unavailable.
+    return () => controller.abort();
+  }, []);
+
   const [view, setView] = useState(() => tabSession.token ? 'dashboard' : 'login');
   const [activeSection, setActiveSection] = useState(() => {
     const user = tabSession.user;
@@ -171,6 +183,7 @@ function App() {
     <div className="app-shell">
       {view === 'login' ? (
         <LoginPage
+          officeName={officeName}
           username={username}
           setUsername={setUsername}
           loginPassword={loginPassword}
@@ -195,6 +208,7 @@ function App() {
       ) : (
         <section className="dashboard" aria-label="Dashboard">
           <Sidebar
+            officeName={officeName}
             navItems={navItems}
             activeSection={activeSection}
             setActiveSection={setActiveSection}

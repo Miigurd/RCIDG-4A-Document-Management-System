@@ -48,4 +48,4 @@ function loadHostConfig() {
   };
 }
 
-module.exports = { loadHostConfig, storageSettings };
+module.exports = { loadHostConfig, storageSettings, offices };

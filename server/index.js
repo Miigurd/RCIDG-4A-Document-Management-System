@@ -1463,7 +1463,13 @@ process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 // Only start server if not in test mode
 if (process.env.NODE_ENV !== 'test') {
-  startServer().catch(async error => {
+  startServer().then(() => {
+    if (!process.argv.includes('--installed-host') || !process.send) return;
+    process.on('message', message => {
+      if (message === 'dms-host-stop') gracefulShutdown('launcher shutdown');
+    });
+    process.send('dms-host-ready');
+  }).catch(async error => {
     console.error(error.code === 'EADDRINUSE'
       ? `The DMS cannot start because ${error.address}:${error.port} is in use. Stop the other listener or choose a different port.`
       : error.message);

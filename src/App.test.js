@@ -19,17 +19,25 @@ function storeSession() {
   tabSession.user = { username: 'testuser', role: 'VIEWER' };
 }
 
-// Mock fetch API
-global.fetch = jest.fn();
+const fetch = jest.fn();
+const fetchOffice = jest.fn();
+global.fetch = (url, ...args) => (url === '/config/office' ? fetchOffice : fetch)(url, ...args);
 
 beforeEach(() => {
   sessionStorage.clear();
   tabSession.token = '';
   tabSession.user = null;
   fetch.mockReset().mockResolvedValue({ ok: true, json: async () => ({}) });
+  fetchOffice.mockReset().mockResolvedValue({ ok: false });
 });
 
 describe('App Component - Initial Render', () => {
+  test('shows the office name supplied by the host', async () => {
+    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'CIDG Batangas' }) });
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'CIDG Batangas' })).toBeInTheDocument();
+  });
+
   test('closing the page releases the session and a reopened app requires sign-in', async () => {
     storeSession();
     const token = tabSession.token;
