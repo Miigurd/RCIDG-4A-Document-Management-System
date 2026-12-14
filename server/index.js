@@ -9,7 +9,7 @@ const jwt = require('jsonwebtoken');
 const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const ExcelJS = require('exceljs');
-const rateLimit = require('express-rate-limit');
+const { rateLimit } = require('express-rate-limit');
 const helmet = require('helmet');
 const { Server } = require('socket.io');
 function reportConfigError(error) {
