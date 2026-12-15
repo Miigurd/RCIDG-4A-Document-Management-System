@@ -235,6 +235,11 @@ describe('account management', () => {
     expect((await post('/auth/login/start', { username, password: 'wrong' })).status).toBe(401);
     const { body: login } = await post('/auth/login/start', { username, password });
     expect(login.user).toMatchObject({ role, authenticatorEnabled: false });
+    if (role === 'VIEWER') {
+      const setup = await post('/auth/authenticator', { action: 'enable', currentPassword: password }, login.token);
+      expect(setup.status).toBe(403);
+      expect(setup.body.error).toMatch(/password-only/);
+    }
     expect(login.challenge).toBeUndefined();
     expect((await post('/auth/refresh', {}, login.token)).status).toBe(200);
     const newPassword = password + '2';

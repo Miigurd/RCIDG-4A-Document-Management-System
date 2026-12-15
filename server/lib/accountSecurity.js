@@ -368,6 +368,8 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect
       const { action, currentPassword, enrollment, totpCode } = req.body;
       if (action !== 'enable' && action !== 'disable') fail('Choose an authenticator action.');
       const enabling = action === 'enable';
+      // Existing enrollments may still be removed after a role change.
+      if (enabling && u.role === 'VIEWER') fail('Viewer accounts use password-only sign-in.', 403);
       if (enabling === Boolean(u.totp_secret)) fail('Authenticator settings have already changed.', 409);
       await verifyCurrentPassword(u, currentPassword);
 
