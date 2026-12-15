@@ -1,7 +1,7 @@
 {
   "name": "dms",
   "productName": "Document Management System",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "private": true,
   "dependencies": {
     "jspdf": "4.2.1",
