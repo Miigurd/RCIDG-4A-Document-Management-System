@@ -18,7 +18,7 @@ function reportConfigError(error) {
 }
 if (live) process.once('uncaughtException', reportConfigError);
 const config = require('./lib/hostConfig').loadHostConfig();
-const { requireOfficeFeature } = require('./lib/officePolicy');
+const { controlNumberPrefix, requireOfficeFeature } = require('./lib/officePolicy');
 if (live) process.off('uncaughtException', reportConfigError);
 
 const { db, initDb, isSqlite } = require('./lib/db');
@@ -452,7 +452,7 @@ function formatSectionCtrlNo(prefix, section, dateStr, seq) {
   return `${prefix}${suffix}-${date}-${padded}`;
 }
 
-// MC control number uses the requested format: RFU4A-MC-YYYY-MMDD-NN
+// MC control number format: PREFIX-MC-YYYY-MMDD-NN
 function formatMcCtrlNo(prefix, dateStr, seq) {
   const [yyyy, mm, dd] = String(dateStr || '').split('-');
   const date = yyyy && mm && dd ? `${yyyy}-${mm}${dd}` : String(dateStr || '');
@@ -493,8 +493,9 @@ async function getNextControlNumbers(section, dateReceived, preview = false) {
   const getCounter = preview ? db.getNextCounterPreview : db.getNextCounter;
   const mcSeq = await getCounter({ scope: 'MC', section: null, dateReceived });
   const sectionSeq = await getCounter({ scope: 'SECTION', section, dateReceived });
-  const mcCtrlNo = formatMcCtrlNo('RFU4A', dateReceived, mcSeq);
-  const sectionCtrlNo = formatSectionCtrlNo('RFU4A', section, dateReceived, sectionSeq);
+  const prefix = controlNumberPrefix(config.office.officeId);
+  const mcCtrlNo = formatMcCtrlNo(prefix, dateReceived, mcSeq);
+  const sectionCtrlNo = formatSectionCtrlNo(prefix, section, dateReceived, sectionSeq);
   return { mcCtrlNo, sectionCtrlNo };
 }
 

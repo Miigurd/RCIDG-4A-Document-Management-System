@@ -7,6 +7,19 @@ const offices = Object.freeze({
   quezon: 'PCIDT - QZN',
 });
 
+const controlNumberPrefixes = {
+  hq: 'RCIDG4A',
+  cavite: 'PCIDTCAV',
+  laguna: 'PCIDTLAG',
+  batangas: 'PCIDTBATS',
+  rizal: 'PCIDTRZL',
+  quezon: 'PCIDTQZN',
+};
+
+function controlNumberPrefix(officeId) {
+  return controlNumberPrefixes[officeId ?? 'hq'];
+}
+
 // Use true for shared features and an explicit list for office-specific ones.
 const rules = {
   regionalLetterhead: ['hq'],
@@ -33,4 +46,4 @@ function requireOfficeFeature(office, name) {
   };
 }
 
-module.exports = { offices, officeProfile, requireOfficeFeature };
+module.exports = { offices, officeProfile, requireOfficeFeature, controlNumberPrefix };

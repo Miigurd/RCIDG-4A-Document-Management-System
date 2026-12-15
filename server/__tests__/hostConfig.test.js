@@ -1,5 +1,18 @@
 const fs = require('node:fs');
 const { loadHostConfig } = require('../lib/hostConfig');
+const { controlNumberPrefix } = require('../lib/officePolicy');
+
+test.each([
+  [null, 'RCIDG4A'],
+  ['hq', 'RCIDG4A'],
+  ['cavite', 'PCIDTCAV'],
+  ['laguna', 'PCIDTLAG'],
+  ['batangas', 'PCIDTBATS'],
+  ['rizal', 'PCIDTRZL'],
+  ['quezon', 'PCIDTQZN'],
+])('control number prefix for office %s is %s', (officeId, prefix) => {
+  expect(controlNumberPrefix(officeId)).toBe(prefix);
+});
 
 test.each(['restore', 'upgrade'])('%s refuses a missing database before SQLite creates it', async mode => {
   process.env.DMS_DATA_MODE = mode;
