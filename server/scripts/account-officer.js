@@ -6,14 +6,11 @@ const os = require('node:os');
 const ownerActions = ['owner-activate', 'owner-reactivate'];
 async function main() {
   const [action, username, reference] = process.argv.slice(2);
-  if (
-    !username ||
-    !reference ||
-    !['bootstrap', ...ownerActions].includes(action)
-  )
-    throw Error(
-      'Usage: node server/scripts/account-officer.js bootstrap|owner-activate|owner-reactivate username case-reference',
-    );
+  if (action === 'bootstrap') {
+    if (!username?.trim()) throw Error('Usage: node server/scripts/account-officer.js bootstrap username');
+  } else if (!ownerActions.includes(action) || !username?.trim() || !reference?.trim()) {
+    throw Error('Usage: node server/scripts/account-officer.js owner-activate|owner-reactivate username case-reference');
+  }
   const operator =
     process.platform === 'win32'
       ? require('node:child_process')
@@ -96,7 +93,7 @@ async function performAction(action, username, reference, operator) {
         "INSERT INTO users(username,password,role,isActive,pending,createdAt,updatedAt) VALUES(?,'!','MC',TRUE,1,?,?) RETURNING *",
         [username, now, now],
       );
-      await audit(q, operator, u.username, 'first MC account created: ' + reference);
+      await audit(q, operator, u.username, 'first MC account created');
       return issue(q, u, 'activate', operator);
     }
     throw Error('Unknown account action.');

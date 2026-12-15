@@ -182,7 +182,7 @@ async function main() {
     path.join(server, 'scripts', 'account-officer.js'),
     command === 'recover' ? 'owner-reactivate' : 'bootstrap',
     await ask('MC username: '),
-    await ask('Approved case reference: '),
+    ...(command === 'recover' ? [await ask('Approved case reference: ')] : []),
   ]);
   const result = spawnSync(process.execPath, args, { env, stdio: 'inherit' });
   if (result.error) throw result.error;

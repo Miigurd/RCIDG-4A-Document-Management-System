@@ -122,7 +122,7 @@ The command requires an enabled MC account and checks whether another enabled, e
 
 ### First installation and existing accounts
 
-On an empty installation, an OS identity listed in `DMS_RECOVERY_OFFICERS` can run `node server/scripts/account-officer.js bootstrap "First MC" "approved-case-reference"`. Bootstrap requires a database with zero MC accounts.
+On an empty installation, an OS identity listed in `DMS_RECOVERY_OFFICERS` can run `node server/scripts/account-officer.js bootstrap "First MC"`. Bootstrap requires a database with zero MC accounts. With **Set Up First MC Account**, enter the MC username and press Enter. Give the 30-minute activation code privately to the verified MC. DMS records the operator and the new username in the audit log.
 
 Production startup retires shipped default passwords. MC accounts without an authenticator require activation. Staff with an activated account and an individually chosen password can continue using their password after a restart. Upgrades preserve unexpired activation codes. For pending accounts, use **Reissue Activation Code**. Shipped default passwords are rejected during setup and password changes. Only isolated tests and development installations explicitly configured with `DMS_SEED_DEMO_USERS=true` create demo users.
 
@@ -164,7 +164,7 @@ npm run dist:host
 
 The output is `release\<version>\DMS-Host-Setup-v<version>-x64.exe`, using the version in the root `package.json`. The build downloads the pinned Windows x64 Node.js runtime and checks its SHA-256 hash before staging it with the compiled frontend and locked server dependencies. The package excludes the build machine's configuration, database, and uploads.
 
-For deployment, download the versioned Windows installer from [GitHub Releases](https://github.com/Miigurd/RCIDG-4A-Document-Management-System/releases). Pulling the repository updates source files only. Compare the installer’s SHA-256 with the release notes before running it. For version 0.2.1, run `Get-FileHash .\DMS-Host-Setup-v0.2.1-x64.exe -Algorithm SHA256` in the download folder.
+For deployment, download the versioned Windows installer from [GitHub Releases](https://github.com/Miigurd/RCIDG-4A-Document-Management-System/releases). Pulling the repository updates source files only. Compare the installer’s SHA-256 with the release notes before running it. For version 0.2.2, run `Get-FileHash .\DMS-Host-Setup-v0.2.2-x64.exe -Algorithm SHA256` in the download folder.
 
 On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **DMS Host** (older installations may retain the previous folder name) Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
 
