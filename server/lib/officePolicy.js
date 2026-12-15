@@ -1,10 +1,10 @@
 const offices = Object.freeze({
   hq: 'RCIDG 4A',
-  cavite: 'PCIDT - CAV',
-  laguna: 'PCIDT - LAG',
-  batangas: 'PCIDT - BATS',
-  rizal: 'PCIDT - RZL',
-  quezon: 'PCIDT - QZN',
+  cavite: 'PCIDT - CAVITE',
+  laguna: 'PCIDT - LAGUNA',
+  batangas: 'PCIDT - BATANGAS',
+  rizal: 'PCIDT - RIZAL',
+  quezon: 'PCIDT - QUEZON',
 });
 
 const controlNumberPrefixes = {

@@ -972,89 +972,6 @@ textarea:focus {
   background: linear-gradient(180deg, #f8fafc, #eef2ff);
 }
 
-/* ── Form Panel Drawer ─────────────────────────────────────────────────── */
-.form-panel-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.22);
-  z-index: 299;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.3s ease;
-}
-.form-panel-backdrop--open {
-  opacity: 1;
-  pointer-events: all;
-}
-
-.form-panel {
-  position: fixed;
-  top: 0;
-  right: 0;
-  height: 100vh;
-  width: 340px;
-  z-index: 300;
-  background: #fff;
-  border-left: 1px solid var(--border);
-  display: grid;
-  grid-template-rows: auto 1fr;
-  box-shadow: -6px 0 28px rgba(0, 0, 0, 0.13);
-  transform: translateX(100%);
-  transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-  overflow: hidden;
-}
-.form-panel--open {
-  transform: translateX(0);
-}
-
-.form-panel__header {
-  background: linear-gradient(135deg, var(--blue-700), var(--blue-600));
-  padding: 14px 16px;
-  font-weight: 600;
-  font-size: 14px;
-  color: var(--white);
-  letter-spacing: 0.3px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.form-panel__close {
-  background: transparent;
-  border: none;
-  color: rgba(255,255,255,0.8);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 6px;
-  transition: all 0.15s ease;
-}
-.form-panel__close:hover {
-  background: rgba(255,255,255,0.15);
-  color: #fff;
-}
-
-.form-panel__body {
-  display: grid;
-  gap: 12px;
-  padding: 16px 14px;
-  overflow-y: auto;
-  overflow-x: hidden;
-  align-content: start;
-  min-width: 0;
-  box-sizing: border-box;
-}
-
-.form-panel__body label {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-light);
-  display: grid;
-  gap: 6px;
-}
-
 /* Form section groups */
 .form-section {
   display: grid;
@@ -1072,57 +989,6 @@ textarea:focus {
   text-transform: uppercase;
   letter-spacing: 0.8px;
   color: var(--blue-500);
-}
-
-.form-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-
-.form-panel__body input:not([type='checkbox']) {
-  height: 34px;
-  border: 1.5px solid var(--border);
-  border-radius: 8px;
-  padding: 0 10px;
-  background: var(--white);
-  font-size: 13px;
-  transition: all 0.2s ease;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.form-panel__body input:not([type='checkbox']):hover {
-  border-color: var(--blue-400);
-}
-
-.form-panel__body .input--error:not([type='checkbox']) {
-  border-color: var(--danger) !important;
-  background: var(--danger-light) !important;
-  animation: pulse 0.5s ease;
-  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.1);
-}
-
-.form-panel__body select {
-  height: 34px;
-  border: 1.5px solid var(--border);
-  border-radius: 8px;
-  padding: 0 10px;
-  background: var(--white);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all 0.2s ease;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.form-panel__body select:hover {
-  border-color: var(--blue-400);
-}
-
-.form-panel__body input[type='file'] {
-  height: auto;
-  padding: 3px 0;
 }
 
 .form-panel__checkboxes {
@@ -1160,56 +1026,6 @@ textarea:focus {
   border: 1px solid #9f9f9f;
   border-radius: 2px;
   background: #dcdcdc;
-}
-
-.form-panel__actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-  margin-top: 4px;
-  padding-top: 3px;
-  border-top: 1px solid #e7ecf4;
-}
-
-.form-panel__actions button {
-  height: 36px;
-  border: 1.5px solid var(--border);
-  background: linear-gradient(135deg, var(--white), var(--panel));
-  padding: 0 16px;
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  border-radius: 8px;
-  transition: all 0.2s ease;
-  color: var(--text);
-}
-
-.form-panel__actions button:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--panel), var(--panel-dark));
-  border-color: var(--blue-400);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.form-panel__actions button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.form-panel__actions .primary {
-  background: linear-gradient(135deg, var(--blue-700), var(--blue-600));
-  color: var(--white);
-  border-color: transparent;
-  box-shadow: var(--shadow);
-}
-
-.form-panel__actions .primary:hover:not(:disabled) {
-  background: linear-gradient(135deg, var(--blue-800), var(--blue-700));
-  box-shadow: var(--shadow-md);
-}
-
-.form-panel__actions .secondary {
-  background: linear-gradient(135deg, var(--panel), var(--white));
 }
 
 .form-panel__error {
@@ -1273,6 +1089,55 @@ textarea:focus {
   width: min(820px, 94vw);
   max-height: min(88vh, 800px);
   overflow: auto;
+}
+
+.record-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.record-modal__close {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--text);
+  font-size: 24px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.record-modal__close:hover,
+.record-modal__close:focus-visible {
+  background: var(--panel);
+  border-color: var(--blue-400);
+}
+
+.new-record-overlay[hidden] {
+  display: none;
+}
+
+.new-record-modal .modal__grid > label > :is(input, select) {
+  min-width: 0;
+}
+
+.new-record-modal input[type='file'] {
+  height: auto;
+  padding: 8px 12px;
+}
+
+@media (max-width: 600px) {
+  .new-record-modal .modal__grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .new-record-modal .form-panel__checkboxes--modal {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .modal__card--table {
@@ -1668,10 +1533,6 @@ textarea:focus {
     grid-template-columns: 1fr;
   }
 
-  .form-panel {
-    border-left: none;
-    border-top: 1px solid #bfbfbf;
-  }
 }
 
 /* Dashboard Summary Bar */
@@ -2631,12 +2492,6 @@ a {
   line-height: 1.45;
 }
 
-.form-panel__body {
-  gap: 14px;
-  padding: 18px 16px;
-}
-
-.form-panel__body label,
 .modal__grid label {
   font-size: 12px;
   letter-spacing: 0.1px;

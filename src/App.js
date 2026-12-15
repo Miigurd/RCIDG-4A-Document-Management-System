@@ -45,7 +45,7 @@ function App() {
   });
   const [isTableExpanded, setIsTableExpanded] = useState(false);
   const [isSignatoriesModalOpen, setIsSignatoriesModalOpen] = useState(false);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [newRecordOpen, setNewRecordOpen] = useState(false);
   const [signInNotice, setSignInNotice] = useState('');
   const sessionRestoredRef = useRef(false);
 
@@ -252,7 +252,7 @@ function App() {
               handleExportExcel={office?.features?.excelExport === true ? handleExportExcel : undefined}
               refreshRecords={refreshRecords}
               isLoadingRecords={isLoadingRecords}
-              onNewRecord={() => setDrawerOpen(true)}
+              onNewRecord={() => setNewRecordOpen(true)}
               activityLogSearch={activityLogSearch}
               setActivityLogSearch={setActivityLogSearch}
               activityLogActionFilter={activityLogActionFilter}
@@ -291,26 +291,28 @@ function App() {
                       isLoadingRecords={isLoadingRecords}
                     />
                   </div>
-
-                  <RecordForm
-                    isOpen={drawerOpen}
-                    onClose={() => setDrawerOpen(false)}
-                    isMc={isMc}
-                    recordForm={recordForm}
-                    setRecordForm={setRecordForm}
-                    formErrors={formErrors}
-                    setFormErrors={setFormErrors}
-                    formErrorMessage={formErrorMessage}
-                    handleFieldChange={handleFieldChange}
-                    handleSaveRecord={(cb) => handleSaveRecord(cb)}
-                    previewCtrlNumbers={previewCtrlNumbers}
-                    isSaving={isSaving}
-                  />
                 </>
               )}
             </div>
           </main>
         </section>
+      )}
+
+      {view === 'dashboard' && activeSection !== 'User Management' && activeSection !== 'Activity Log' && (
+        <RecordForm
+          isOpen={newRecordOpen}
+          onClose={() => setNewRecordOpen(false)}
+          isMc={isMc}
+          recordForm={recordForm}
+          setRecordForm={setRecordForm}
+          formErrors={formErrors}
+          setFormErrors={setFormErrors}
+          formErrorMessage={formErrorMessage}
+          handleFieldChange={handleFieldChange}
+          handleSaveRecord={(cb) => handleSaveRecord(cb)}
+          previewCtrlNumbers={previewCtrlNumbers}
+          isSaving={isSaving}
+        />
       )}
 
       {isTableExpanded && (

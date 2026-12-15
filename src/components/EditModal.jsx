@@ -64,10 +64,15 @@ export default function EditModal({
   return (
     <div className="modal">
       <div className="modal__card modal__card--wide">
-        <h3>
-          Edit Record
-          {editForm.version && <span className="version-badge">v{editForm.version}</span>}
-        </h3>
+        <div className="record-modal__header">
+          <h3>
+            Edit Record
+            {editForm.version && <span className="version-badge">v{editForm.version}</span>}
+          </h3>
+          <button type="button" className="record-modal__close" aria-label="Close Edit Record" onClick={closeModal}>
+            ×
+          </button>
+        </div>
 
         {editFormErrorMessage && (
           <div className="form-panel__error modal__error">{editFormErrorMessage}</div>

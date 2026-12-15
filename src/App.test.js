@@ -34,14 +34,14 @@ beforeEach(() => {
 
 describe('App Component - Initial Render', () => {
   test('shows the office name supplied by the host', async () => {
-    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'PCIDT - BATS' }) });
+    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'PCIDT - BATANGAS' }) });
     render(<App />);
-    expect(await screen.findByRole('heading', { name: 'PCIDT - BATS' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'PCIDT - BATANGAS' })).toBeInTheDocument();
   });
 
   test.each([true, false])('dashboard follows host Excel setting %s', async excelExport => {
     storeSession();
-    const office = { displayName: 'PCIDT - RZL', features: { excelExport } };
+    const office = { displayName: 'PCIDT - RIZAL', features: { excelExport } };
     fetchOffice.mockResolvedValue({ ok: true, json: async () => office });
     render(<App />);
     expect(await screen.findByRole('heading', { name: office.displayName })).toBeInTheDocument();
@@ -703,11 +703,30 @@ describe('Records Management', () => {
     await userEvent.click(screen.getByRole('button', { name: 'MC Master List' }));
     expect(screen.getByRole('combobox', { name: 'Filter by section' })).toHaveValue('INVES');
   });
+
+  test('opens Add New Record as a dialog and returns focus when it closes', async () => {
+    tabSession.user = { username: 'test-mc', role: 'MC' };
+    render(<App />);
+
+    const open = screen.getByRole('button', { name: /new record/i });
+    expect(screen.queryByRole('dialog', { name: 'Add New Record' })).not.toBeInTheDocument();
+    await userEvent.click(open);
+
+    const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
+    expect(within(dialog).getByRole('heading', { name: 'Add New Record' })).toHaveFocus();
+    expect(within(dialog).getByLabelText('MC Ctrl No.')).toHaveAttribute('readonly');
+    expect(within(dialog).getByLabelText('Section Ctrl No.')).toHaveAttribute('readonly');
+    await userEvent.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Add New Record' })).not.toBeInTheDocument();
+    expect(open).toHaveFocus();
+  });
 });
 
 describe('Form Validation', () => {
   beforeEach(() => {
     storeSession();
+    tabSession.user = { username: 'test-mc', role: 'MC' };
 
     fetch.mockResolvedValue({
       ok: true,
@@ -717,29 +736,17 @@ describe('Form Validation', () => {
 
   test('validates required fields in record form', async () => {
     render(<App />);
-
-    // Look for "Add Record" or similar button
-    const addButton = screen.queryByText(/add record/i) || 
-                      screen.queryByText(/new record/i);
-    
-    if (addButton) {
-      await userEvent.click(addButton);
-
-      // Try to submit without filling required fields
-      const submitButton = screen.queryByText(/save/i) || 
-                          screen.queryByText(/submit/i);
-      
-      if (submitButton) {
-        await userEvent.click(submitButton);
-        // Should show validation errors
-      }
-    }
+    await userEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(/complete the required fields/i);
   });
 
   test('validates date format', async () => {
     render(<App />);
-
-    const dateInput = screen.getByLabelText(/^date received$/i);
+    await userEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
+    const dateInput = within(dialog).getByLabelText(/^date received$/i);
     fireEvent.change(dateInput, { target: { value: 'invalid-date' } });
     expect(dateInput).toHaveValue('');
   });

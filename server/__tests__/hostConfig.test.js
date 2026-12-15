@@ -29,11 +29,11 @@ test.each(['restore', 'upgrade'])('%s refuses a missing database before SQLite c
 
 test.each([
   ['hq', 'RCIDG 4A'],
-  ['cavite', 'PCIDT - CAV'],
-  ['laguna', 'PCIDT - LAG'],
-  ['batangas', 'PCIDT - BATS'],
-  ['rizal', 'PCIDT - RZL'],
-  ['quezon', 'PCIDT - QZN'],
+  ['cavite', 'PCIDT - CAVITE'],
+  ['laguna', 'PCIDT - LAGUNA'],
+  ['batangas', 'PCIDT - BATANGAS'],
+  ['rizal', 'PCIDT - RIZAL'],
+  ['quezon', 'PCIDT - QUEZON'],
 ])('public profile for %s exposes only branding and resolved flags', (officeId, displayName) => {
   process.env.DMS_OFFICE_ID = officeId;
   try {

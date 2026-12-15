@@ -44,11 +44,11 @@ Use the same build for all six offices. Enter the ID in the installer’s first 
 | Office | ID | Display name |
 | --- | --- | --- |
 | Headquarters | hq | RCIDG 4A |
-| Cavite | cavite | PCIDT - CAV |
-| Laguna | laguna | PCIDT - LAG |
-| Batangas | batangas | PCIDT - BATS |
-| Rizal | rizal | PCIDT - RZL |
-| Quezon | quezon | PCIDT - QZN |
+| Cavite | cavite | PCIDT - CAVITE |
+| Laguna | laguna | PCIDT - LAGUNA |
+| Batangas | batangas | PCIDT - BATANGAS |
+| Rizal | rizal | PCIDT - RIZAL |
+| Quezon | quezon | PCIDT - QUEZON |
 
 An upgrade keeps the saved office ID. Verify the ID before deploying, especially on HQ hosts that previously used a provincial ID. An unset ID outside ZeroTier HTTP now displays DMS and receives only shared features. ZeroTier HTTP requires an ID.
 
