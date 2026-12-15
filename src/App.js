@@ -71,11 +71,11 @@ function App() {
     records,
     isSaving,
     isLoadingRecords,
-    recordForm, setRecordForm,
+    recordForm, setRecordForm, recordDefaults, resetRecordForm,
     formErrors, setFormErrors,
     formErrorMessage,
     editModal, setEditModal,
-    editForm,
+    editForm, setEditForm,
     editBaseline, setEditBaseline,
     editFormErrors, setEditFormErrors,
     editFormErrorMessage, setEditFormErrorMessage,
@@ -305,6 +305,8 @@ function App() {
           isMc={isMc}
           recordForm={recordForm}
           setRecordForm={setRecordForm}
+          recordDefaults={recordDefaults}
+          resetRecordForm={resetRecordForm}
           formErrors={formErrors}
           setFormErrors={setFormErrors}
           formErrorMessage={formErrorMessage}
@@ -340,6 +342,7 @@ function App() {
         editModal={editModal}
         setEditModal={setEditModal}
         editForm={editForm}
+        setEditForm={setEditForm}
         editBaseline={editBaseline}
         setEditBaseline={setEditBaseline}
         editFormErrors={editFormErrors}

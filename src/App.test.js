@@ -724,7 +724,11 @@ describe('Records Management', () => {
 });
 
 describe('Form Validation', () => {
+  const { showModal, close } = HTMLDialogElement.prototype;
+
   beforeEach(() => {
+    HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+    HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
     storeSession();
     tabSession.user = { username: 'test-mc', role: 'MC' };
 
@@ -734,12 +738,88 @@ describe('Form Validation', () => {
     });
   });
 
+  afterEach(() => {
+    HTMLDialogElement.prototype.showModal = showModal;
+    HTMLDialogElement.prototype.close = close;
+  });
+
   test('validates required fields in record form', async () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: /new record/i }));
     const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
     await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(within(dialog).getByRole('alert')).toHaveTextContent(/complete the required fields/i);
+    expect(within(dialog).getByLabelText(/^date received$/i)).toHaveFocus();
+  });
+
+  test('keeps a new draft when discard is declined and resets it after confirmation', async () => {
+    render(<App />);
+    const open = screen.getByRole('button', { name: /new record/i });
+    await userEvent.click(open);
+    const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
+    const subject = within(dialog).getByLabelText('Subject', { exact: true });
+    await userEvent.type(subject, 'Draft subject');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close Add New Record' }));
+    const warning = screen.getByRole('alertdialog', { name: 'Discard unsaved changes?' });
+    const keepEditing = within(warning).getByRole('button', { name: 'Keep Editing' });
+    expect(keepEditing).toHaveFocus();
+    await userEvent.click(keepEditing);
+    expect(subject).toHaveValue('Draft subject');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard Changes' }));
+    expect(dialog).not.toBeInTheDocument();
+    await userEvent.click(open);
+    expect(screen.getByLabelText('Subject', { exact: true })).toHaveValue('');
+  });
+
+  test('focuses the first invalid edit and reopens the saved values after discarding', async () => {
+    const record = {
+      id: 1, section: 'INVES', mcCtrlNo: 'MC-TEST-01', dateReceived: '2026-02-18',
+      subjectText: 'Saved subject', fromValue: 'IND', receivedBy: 'NUP Tala', targetDate: '2026-02-19',
+    };
+    fetch.mockImplementation(async (url) => ({
+      ok: true, json: async () => url === '/records' ? { records: [record] } : {},
+    }));
+    render(<App />);
+    const row = await screen.findByRole('button', { name: /MC-TEST-01/ });
+    await userEvent.click(row);
+    const dialog = screen.getByRole('dialog', { name: 'Edit Record' });
+    const subject = within(dialog).getByLabelText('Subject', { exact: true });
+    await userEvent.clear(subject);
+    fireEvent.change(within(dialog).getByLabelText('Target Date', { exact: true }), { target: { value: '' } });
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    expect(subject).toHaveFocus();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    fireEvent(screen.getByRole('alertdialog'), new Event('cancel', { cancelable: true }));
+    expect(dialog).toBeInTheDocument();
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Close Edit Record' }));
+    await userEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Discard Changes' }));
+    expect(dialog).not.toBeInTheDocument();
+    await userEvent.click(row);
+    expect(screen.getByLabelText('Subject', { exact: true })).toHaveValue('Saved subject');
+  });
+
+  test('shows the selected replacement and keeps the actions for the current attachment', async () => {
+    const record = {
+      id: 1, section: 'INVES', mcCtrlNo: 'MC-FILE-01', subjectText: 'Filed document',
+      subjectFileUrl: '/uploads/current.pdf',
+    };
+    fetch.mockImplementation(async (url) => ({
+      ok: true, json: async () => url === '/records' ? { records: [record] } : {},
+    }));
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: /MC-FILE-01/ }));
+
+    const edit = within(screen.getByRole('dialog', { name: 'Edit Record' }));
+    expect(edit.getByText('No file chosen')).toBeInTheDocument();
+    expect(edit.getByRole('link', { name: 'View Uploaded File' })).toHaveAttribute('target', '_blank');
+    expect(edit.getByRole('button', { name: 'Remove File' })).toBeEnabled();
+    await userEvent.upload(edit.getByLabelText('Replace Uploaded Document (PDF/DOCX)'), new File(
+      ['fixture'], 'replacement.pdf', { type: 'application/pdf' },
+    ));
+    expect(edit.getByText('replacement.pdf')).toBeInTheDocument();
+    expect(edit.getByRole('link', { name: 'View Uploaded File' })).toBeInTheDocument();
   });
 
   test('validates date format', async () => {

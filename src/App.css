@@ -1099,6 +1099,8 @@ textarea:focus {
 }
 
 .record-modal__close {
+  display: grid;
+  place-items: center;
   flex: none;
   width: 36px;
   height: 36px;
@@ -1108,17 +1110,14 @@ textarea:focus {
   color: var(--text);
   font-size: 24px;
   line-height: 1;
+  padding: 0;
   cursor: pointer;
 }
 
-.record-modal__close:hover,
+.record-modal__close:hover:not(:disabled),
 .record-modal__close:focus-visible {
   background: var(--panel);
   border-color: var(--blue-400);
-}
-
-.new-record-overlay[hidden] {
-  display: none;
 }
 
 .new-record-modal .modal__grid > label > :is(input, select) {
@@ -1128,6 +1127,10 @@ textarea:focus {
 .new-record-modal input[type='file'] {
   height: auto;
   padding: 8px 12px;
+}
+
+.new-record-modal__clear {
+  margin-inline-end: auto;
 }
 
 @media (max-width: 600px) {
@@ -1227,6 +1230,57 @@ textarea:focus {
   border-color: var(--blue-400);
 }
 
+.record-attachment {
+  display: grid;
+  gap: 12px;
+}
+
+.record-attachment__picker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--white);
+  cursor: pointer;
+}
+
+.record-attachment__picker:hover,
+.record-attachment__picker:focus-within {
+  border-color: var(--blue-400);
+}
+
+.record-attachment__picker:focus-within {
+  outline: 2px solid var(--blue-400);
+  outline-offset: 2px;
+}
+
+.modal__grid .record-attachment__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  opacity: 0;
+}
+
+.record-attachment__choose {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--text);
+}
+
+.record-attachment__name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .modal__grid .input--error {
   border-color: var(--danger) !important;
   background: var(--danger-light) !important;
@@ -1251,6 +1305,8 @@ textarea:focus {
 }
 
 .modal__grid .form-panel__checkboxes--modal label {
+  display: flex;
+  align-items: center;
   margin: 0;
   font-size: 12px;
   line-height: 1.2;
@@ -1281,7 +1337,18 @@ textarea:focus {
   justify-content: flex-end;
 }
 
-.modal__actions button {
+.modal__actions.record-attachment__actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.modal__action-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.modal__actions :is(button, .modal__action-link) {
   height: 38px;
   border-radius: 10px;
   border: 1.5px solid var(--border);
@@ -1294,7 +1361,7 @@ textarea:focus {
   transition: all 0.2s ease;
 }
 
-.modal__actions button:hover:not(:disabled) {
+.modal__actions :is(button, .modal__action-link):hover:not(:disabled) {
   background: linear-gradient(135deg, var(--panel), var(--panel-dark));
   border-color: var(--blue-400);
   transform: translateY(-1px);
@@ -2566,7 +2633,8 @@ a {
   flex-wrap: wrap;
 }
 
-.account-dialog form > p {
+.account-dialog form > p,
+.discard-record-dialog > p {
   margin: 0;
   color: var(--text-light);
   font-size: 13.5px;

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -47,6 +47,23 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   const [recordForm, setRecordForm] = useState(INITIAL_RECORD);
   const [formErrors, setFormErrors] = useState({});
   const [formErrorMessage, setFormErrorMessage] = useState('');
+  const previewRequest = useRef(0);
+  const defaultSection = currentUser?.role === 'SECTION'
+    ? parseSections(currentUser.section).find(section => Object.hasOwn(DEFAULT_FROM, section)) || INITIAL_RECORD.section
+    : INITIAL_RECORD.section;
+  const recordDefaults = {
+    ...INITIAL_RECORD,
+    section: defaultSection,
+    fromValue: DEFAULT_FROM[defaultSection],
+    receivedBy: RECEIVED_BY[defaultSection]?.[0] || 'User Input',
+  };
+
+  const resetRecordForm = () => {
+    previewRequest.current += 1;
+    setRecordForm(recordDefaults);
+    setFormErrors({});
+    setFormErrorMessage('');
+  };
 
   // ── Edit modal state ───────────────────────────────────────────────────────
   const [editModal, setEditModal] = useState({ open: false, recordId: null });
@@ -177,30 +194,19 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
 
   // ── Preview control numbers ────────────────────────────────────────────────
   const previewCtrlNumbers = async (dateReceived, section) => {
+    const request = ++previewRequest.current;
     if (!dateReceived || !section || !authToken) return;
     try {
       const preview = await makeApiFetch(authToken)('/control-numbers/preview', {
         method: 'POST',
         body: JSON.stringify({ section, dateReceived }),
       });
-      setRecordForm((prev) => ({
+      if (request !== previewRequest.current) return;
+      setRecordForm((prev) => (prev.section === section && prev.dateReceived === dateReceived ? {
         ...prev,
         mcCtrlNo: preview.mcCtrlNo,
         sectionCtrlNo: preview.sectionCtrlNo,
-        section,
-        dateReceived,
-        // Only reset fromValue if the user hasn't manually chosen something
-        fromValue: prev.section !== section ? DEFAULT_FROM[section] : prev.fromValue,
-        fromCustom: prev.section !== section ? '' : prev.fromCustom,
-        concernedUnits: prev.section !== section ? '' : prev.concernedUnits,
-        concernedUnitsCustom: prev.section !== section ? '' : prev.concernedUnitsCustom,
-        receivedBy: prev.section !== section ? (RECEIVED_BY[section]?.[0] || '') : prev.receivedBy,
-      }));
-      setFormErrors((prev) => {
-        const { mcCtrlNo: _mc, sectionCtrlNo: _sec, dateReceived: _dt, ...rest } = prev;
-        return rest;
-      });
-      setFormErrorMessage('');
+      } : prev));
     } catch {
       // ignore preview errors silently
     }
@@ -212,12 +218,12 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     if (!recordForm.dateReceived) errors.dateReceived = 'Date received is required.';
     if (!recordForm.subjectText && !recordForm.subjectFile) errors.subjectText = 'Provide a subject or upload a document.';
     if (!recordForm.fromValue) errors.fromValue = 'From field is required.';
-    if (recordForm.fromValue === 'User Input' && !recordForm.fromCustom) errors.fromValue = 'Please enter a custom from value.';
+    if (recordForm.fromValue === 'User Input' && !recordForm.fromCustom.trim()) errors.fromCustom = 'Please enter a custom from value.';
     if (!recordForm.targetDate) errors.targetDate = 'Target date is required.';
     if (!recordForm.receivedBy) errors.receivedBy = 'Received by is required.';
     if (recordForm.receivedBy === 'User Input' && !recordForm.receivedByCustom.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
-    if (recordForm.actionTaken === 'User Input' && !recordForm.actionTakenCustom) errors.actionTaken = 'Please enter a custom action taken value.';
-    if (recordForm.concernedUnits === 'User Input' && !recordForm.concernedUnitsCustom) errors.concernedUnits = 'Please enter a custom concerned unit value.';
+    if (recordForm.actionTaken === 'User Input' && !recordForm.actionTakenCustom.trim()) errors.actionTakenCustom = 'Please enter a custom action taken value.';
+    if (recordForm.concernedUnits === 'User Input' && !recordForm.concernedUnitsCustom.trim()) errors.concernedUnitsCustom = 'Please enter a custom concerned unit value.';
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
       setFormErrorMessage('Please complete the required fields highlighted in red.');
@@ -275,13 +281,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
         }
       }
 
-      setRecordForm((prev) => ({
-        ...INITIAL_RECORD,
-        section: isMc ? prev.section : (parseSections(currentUser.section)[0] || prev.section),
-        fromValue: DEFAULT_FROM[prev.section],
-      }));
-      setFormErrors({});
-      setFormErrorMessage('');
+      resetRecordForm();
       onSuccess?.();
     } catch (error) {
       showToast('error', 'Save Failed', error.message);
@@ -334,14 +334,14 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     if (!editModal.recordId) return;
     const errors = {};
     if (!editForm.dateReceived) errors.dateReceived = 'Date received is required.';
-    if (!editForm.subjectText && !editForm.subjectFile) errors.subjectText = 'Provide a subject or upload a document.';
+    if (!editForm.subjectText && !editForm.subjectFile && !editForm.subjectFileUrl) errors.subjectText = 'Provide a subject or upload a document.';
     if (!editForm.fromValue) errors.fromValue = 'From field is required.';
-    if (editForm.fromValue === 'User Input' && !editForm.fromCustom) errors.fromValue = 'Please enter a custom from value.';
+    if (editForm.fromValue === 'User Input' && !editForm.fromCustom?.trim()) errors.fromCustom = 'Please enter a custom from value.';
     if (!editForm.targetDate) errors.targetDate = 'Target date is required.';
     if (!editForm.receivedBy) errors.receivedBy = 'Received by is required.';
-    if (editForm.receivedBy === 'User Input' && !editForm.receivedByCustom) errors.receivedBy = 'Please enter a name for received by.';
-    if (editForm.actionTaken === 'User Input' && !editForm.actionTakenCustom) errors.actionTaken = 'Please enter a custom action taken value.';
-    if (editForm.concernedUnits === 'User Input' && !editForm.concernedUnitsCustom) errors.concernedUnits = 'Please enter a custom concerned unit value.';
+    if (editForm.receivedBy === 'User Input' && !editForm.receivedByCustom?.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
+    if (editForm.actionTaken === 'User Input' && !editForm.actionTakenCustom?.trim()) errors.actionTakenCustom = 'Please enter a custom action taken value.';
+    if (editForm.concernedUnits === 'User Input' && !editForm.concernedUnitsCustom?.trim()) errors.concernedUnitsCustom = 'Please enter a custom concerned unit value.';
     if (Object.keys(errors).length > 0) {
       setEditFormErrors(errors);
       setEditFormErrorMessage('Please complete the required edit fields highlighted in red.');
@@ -748,7 +748,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     records, setRecords,
     isSaving,
     isLoadingRecords,
-    recordForm, setRecordForm,
+    recordForm, setRecordForm, recordDefaults, resetRecordForm,
     formErrors, setFormErrors,
     formErrorMessage, setFormErrorMessage,
     editModal, setEditModal,

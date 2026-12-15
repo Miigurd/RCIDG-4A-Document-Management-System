@@ -1,11 +1,14 @@
-import { useEffect, useMemo, useRef } from 'react';
-import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, DEFAULT_FROM, INITIAL_RECORD, getFromOptions } from '../constants';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, DEFAULT_FROM, getFromOptions } from '../constants';
+import { useFirstInvalidField } from '../hooks/useFirstInvalidField';
+import DiscardRecordDialog from './DiscardRecordDialog';
 
 export default function RecordForm({
   isOpen,
   onClose,
   isMc,
   recordForm, setRecordForm,
+  recordDefaults, resetRecordForm,
   formErrors, setFormErrors,
   formErrorMessage,
   handleFieldChange,
@@ -27,6 +30,8 @@ export default function RecordForm({
   const fromOpts = getFromOptions(recordForm.section);
 
   const heading = useRef(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const form = useFirstInvalidField(isOpen, formErrors, formErrorMessage);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -35,15 +40,27 @@ export default function RecordForm({
     return () => trigger?.focus({ preventScroll: true });
   }, [isOpen]);
 
+  if (!isOpen) return null;
+
+  const discardForm = () => {
+    setConfirmDiscard(false);
+    resetRecordForm();
+    onClose();
+  };
+
+  const closeForm = () => {
+    if (isSaving) return;
+    const hasChanges = Object.keys(recordDefaults).some(field => recordForm[field] !== recordDefaults[field]);
+    if (hasChanges) setConfirmDiscard(true);
+    else discardForm();
+  };
+
   return (
-    <div
-      className="modal new-record-overlay"
-      hidden={!isOpen}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <div className="modal" onClick={(event) => {
+      if (event.target === event.currentTarget) closeForm();
+    }}>
       <form
+        ref={form}
         className="modal__card modal__card--wide new-record-modal"
         role="dialog"
         aria-modal="true"
@@ -54,12 +71,12 @@ export default function RecordForm({
           if (!isSaving) handleSaveRecord(onClose);
         }}
         onKeyDown={(event) => {
-          if (event.key === 'Escape') onClose();
+          if (event.key === 'Escape') closeForm();
         }}
       >
         <div className="record-modal__header">
           <h3 id="new-record-title" ref={heading} tabIndex={-1}>Add New Record</h3>
-          <button type="button" className="record-modal__close" aria-label="Close Add New Record" onClick={onClose}>
+          <button type="button" className="record-modal__close" aria-label="Close Add New Record" onClick={closeForm} disabled={isSaving}>
             ×
           </button>
         </div>
@@ -184,7 +201,8 @@ export default function RecordForm({
                   type="text"
                   placeholder="Enter custom from"
                   value={recordForm.fromCustom}
-                  onChange={(e) => setRecordForm((prev) => ({ ...prev, fromCustom: e.target.value }))}
+                  className={getFieldClass('fromCustom')}
+                  onChange={(e) => handleFieldChange('fromCustom', e.target.value)}
                 />
               </label>
             )}
@@ -300,7 +318,8 @@ export default function RecordForm({
                   type="text"
                   placeholder="Enter action taken"
                   value={recordForm.actionTakenCustom}
-                  onChange={(e) => setRecordForm((prev) => ({ ...prev, actionTakenCustom: e.target.value }))}
+                  className={getFieldClass('actionTakenCustom')}
+                  onChange={(e) => handleFieldChange('actionTakenCustom', e.target.value)}
                 />
               </label>
             )}
@@ -370,7 +389,8 @@ export default function RecordForm({
                   type="text"
                   placeholder="Enter concerned units"
                   value={recordForm.concernedUnitsCustom}
-                  onChange={(e) => setRecordForm((prev) => ({ ...prev, concernedUnitsCustom: e.target.value }))}
+                  className={getFieldClass('concernedUnitsCustom')}
+                  onChange={(e) => handleFieldChange('concernedUnitsCustom', e.target.value)}
                 />
               </label>
             )}
@@ -401,10 +421,15 @@ export default function RecordForm({
         </div>
 
         <div className="modal__actions">
-          <button type="button" className="secondary" onClick={() => setRecordForm(INITIAL_RECORD)}>
+          <button type="button" className="secondary new-record-modal__clear" disabled={isSaving} onClick={() => {
+            form.current.querySelector('input[type="file"]').value = '';
+            resetRecordForm();
+            form.current.scrollTop = 0;
+            heading.current.focus({ preventScroll: true });
+          }}>
             Clear
           </button>
-          <button type="button" className="secondary" onClick={onClose}>
+          <button type="button" className="secondary" onClick={closeForm} disabled={isSaving}>
             Cancel
           </button>
           <button type="submit" disabled={isSaving}>
@@ -412,6 +437,9 @@ export default function RecordForm({
           </button>
         </div>
       </form>
+      {confirmDiscard && (
+        <DiscardRecordDialog onKeepEditing={() => setConfirmDiscard(false)} onDiscard={discardForm} />
+      )}
     </div>
   );
 }

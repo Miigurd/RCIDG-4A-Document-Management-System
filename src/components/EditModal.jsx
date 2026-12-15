@@ -1,12 +1,14 @@
-import { useMemo, useState } from 'react';
-import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, getFromOptions } from '../constants';
+import { useId, useMemo, useState } from 'react';
+import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, INITIAL_RECORD, getFromOptions } from '../constants';
+import { useFirstInvalidField } from '../hooks/useFirstInvalidField';
+import DiscardRecordDialog from './DiscardRecordDialog';
 import { getRecordFileHref } from '../utils';
 
 export default function EditModal({
   isMc,
   isViewer,
   editModal, setEditModal,
-  editForm,
+  editForm, setEditForm,
   editBaseline, setEditBaseline,
   editFormErrors, setEditFormErrors,
   editFormErrorMessage, setEditFormErrorMessage,
@@ -19,6 +21,9 @@ export default function EditModal({
 }) {
   const getEditFieldClass = (field) => (editFormErrors[field] ? 'input--error' : '');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const attachmentLabelId = useId();
+  const form = useFirstInvalidField(editModal.open, editFormErrors, editFormErrorMessage);
 
   const fromOpts = getFromOptions(editForm.section);
 
@@ -53,23 +58,40 @@ export default function EditModal({
 
   if (!editModal.open) return null;
 
-  const closeModal = () => {
+  const discardForm = () => {
     setEditModal({ open: false, recordId: null });
+    setEditForm(INITIAL_RECORD);
     setEditBaseline(null);
     setEditFormErrors({});
     setEditFormErrorMessage('');
     setConfirmDelete(false);
+    setConfirmDiscard(false);
+  };
+
+  const closeModal = () => {
+    if (isSaving) return;
+    if (!isViewer && isEditDirty) setConfirmDiscard(true);
+    else discardForm();
   };
 
   return (
     <div className="modal">
-      <div className="modal__card modal__card--wide">
+      <div
+        ref={form}
+        className="modal__card modal__card--wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="edit-record-title"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') closeModal();
+        }}
+      >
         <div className="record-modal__header">
-          <h3>
+          <h3 id="edit-record-title">
             Edit Record
             {editForm.version && <span className="version-badge">v{editForm.version}</span>}
           </h3>
-          <button type="button" className="record-modal__close" aria-label="Close Edit Record" onClick={closeModal}>
+          <button type="button" className="record-modal__close" aria-label="Close Edit Record" onClick={closeModal} disabled={isSaving}>
             ×
           </button>
         </div>
@@ -121,47 +143,54 @@ export default function EditModal({
               />
             </label>
 
-            <label className="modal__span">
-              Replace Uploaded Document (PDF/DOCX)
-              <input
-                type="file"
-                accept=".pdf,.docx"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  const ext = file ? file.name.toLowerCase().slice(file.name.lastIndexOf('.')) : '';
-                  if (file && !['.pdf', '.docx'].includes(ext)) {
-                    setEditFormErrorMessage('Please upload a PDF or DOCX file.');
-                    return;
-                  }
-                  setEditFormErrorMessage('');
-                  handleEditFieldChange('subjectFile', file);
-                }}
-              />
+            <div className="modal__span record-attachment">
+              <label>
+                <span id={attachmentLabelId}>Replace Uploaded Document (PDF/DOCX)</span>
+                <span className="record-attachment__picker">
+                  <input
+                    className="record-attachment__input"
+                    type="file"
+                    accept=".pdf,.docx"
+                    aria-labelledby={attachmentLabelId}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      const ext = file ? file.name.toLowerCase().slice(file.name.lastIndexOf('.')) : '';
+                      if (file && !['.pdf', '.docx'].includes(ext)) {
+                        e.target.value = '';
+                        setEditFormErrorMessage('Please upload a PDF or DOCX file.');
+                        return;
+                      }
+                      setEditFormErrorMessage('');
+                      handleEditFieldChange('subjectFile', file);
+                    }}
+                  />
+                  <span className="record-attachment__choose" aria-hidden="true">Choose File</span>
+                  <span className="record-attachment__name" aria-live="polite">
+                    {editForm.subjectFile?.name || 'No file chosen'}
+                  </span>
+                </span>
+              </label>
               {editForm.subjectFileUrl && (
-                <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginTop: '8px' }}>
+                <div className="modal__actions record-attachment__actions">
                   <a
-                    className="table__link"
+                    className="modal__action-link secondary"
                     href={getRecordFileHref(editForm.id, editForm.subjectFileUrl, authToken)}
                     target="_blank"
                     rel="noreferrer"
                   >
-                    View current uploaded file
+                    View Uploaded File
                   </a>
                   <button
                     type="button"
+                    className="danger"
                     onClick={handleRemoveFile}
                     disabled={isSaving}
-                    style={{
-                      padding: '4px 12px', fontSize: '12px',
-                      backgroundColor: '#e74c3c', color: 'white',
-                      border: 'none', borderRadius: '6px', cursor: 'pointer',
-                    }}
                   >
                     Remove File
                   </button>
                 </div>
               )}
-            </label>
+            </div>
           </div>
         </div>
 
@@ -198,6 +227,7 @@ export default function EditModal({
                   type="text"
                   placeholder="Enter custom from"
                   value={editForm.fromCustom || ''}
+                  className={getEditFieldClass('fromCustom')}
                   onChange={(e) => handleEditFieldChange('fromCustom', e.target.value)}
                 />
               </label>
@@ -235,6 +265,7 @@ export default function EditModal({
                   type="text"
                   placeholder="Enter name"
                   value={editForm.receivedByCustom || ''}
+                  className={getEditFieldClass('receivedByCustom')}
                   onChange={(e) => handleEditFieldChange('receivedByCustom', e.target.value)}
                 />
               </label>
@@ -310,6 +341,7 @@ export default function EditModal({
                   type="text"
                   placeholder="Enter action taken"
                   value={editForm.actionTakenCustom || ''}
+                  className={getEditFieldClass('actionTakenCustom')}
                   onChange={(e) => handleEditFieldChange('actionTakenCustom', e.target.value)}
                 />
               </label>
@@ -390,6 +422,7 @@ export default function EditModal({
                   type="text"
                   placeholder="Enter concerned units"
                   value={editForm.concernedUnitsCustom || ''}
+                  className={getEditFieldClass('concernedUnitsCustom')}
                   onChange={(e) => handleEditFieldChange('concernedUnitsCustom', e.target.value)}
                 />
               </label>
@@ -431,7 +464,7 @@ export default function EditModal({
             ))}
           </div>
           <div className="modal__actions">
-            <button type="button" className="secondary" onClick={closeModal}>
+            <button type="button" className="secondary" onClick={closeModal} disabled={isSaving}>
               {isViewer ? 'Close' : 'Cancel'}
             </button>
             {!isViewer && (
@@ -446,6 +479,9 @@ export default function EditModal({
           </div>
         </div>
       </div>
+      {confirmDiscard && (
+        <DiscardRecordDialog onKeepEditing={() => setConfirmDiscard(false)} onDiscard={discardForm} />
+      )}
     </div>
   );
 }
