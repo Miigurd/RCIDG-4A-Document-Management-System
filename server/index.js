@@ -107,7 +107,13 @@ const MONTH_NUM = {
   jan:'01',feb:'02',mar:'03',apr:'04',may:'05',jun:'06',
   jul:'07',aug:'08',sep:'09',oct:'10',nov:'11',dec:'12',
 };
+function displayDate(value) {
+  return String(value ?? '').replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$2/$3/$1');
+}
+
 function normalizeDate(value) {
+  const us = value?.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (us) return us[3] + '-' + us[1] + '-' + us[2];
   if (!value || /^\d{4}-\d{2}-\d{2}$/.test(value.trim())) return value;
   const m = value.trim().match(/^(\d{1,2})-([A-Za-z]{3})-(\d{2,4})$/);
   if (!m) return value;
@@ -139,7 +145,7 @@ function resolveStoredFilePath(subjectFileUrl) {
     .replace(/^\/+/, '');
   const normalizedRelative = path.normalize(relativeUrl).replace(/^([.]{2}[\\/])+/, '');
   const resolvedPath = path.resolve(uploadDir, normalizedRelative);
-  if (!resolvedPath.startsWith(uploadDir)) {
+  if (!resolvedPath.startsWith(path.resolve(uploadDir) + path.sep)) {
     return null;
   }
   return resolvedPath;
@@ -197,12 +203,20 @@ function signToken(user) {
       section: user.section,
     },
     jwtSecret,
-    { expiresIn: '8h' },
+    { noTimestamp: true },
   );
 }
 
+function invalidSession() {
+  return Object.assign(new Error('Session expired'), { code: 'INVALID_SESSION' });
+}
 async function verifiedSession(token) {
-  const claims = jwt.verify(token, jwtSecret);
+  let claims;
+  try {
+    claims = jwt.verify(token, jwtSecret);
+  } catch {
+    throw invalidSession();
+  }
   const u = claims.id && (await db.getUserById(claims.id));
   if (
     !security.canSignIn(u) ||
@@ -212,7 +226,7 @@ async function verifiedSession(token) {
     claims.username !== u.username ||
     claims.section !== u.section
   )
-    throw new Error('Session expired');
+    throw invalidSession();
   return claims;
 }
 async function broadcastRecord(event, data) {
@@ -222,8 +236,8 @@ async function broadcastRecord(event, data) {
       const account = await verifiedSession(socket.handshake.auth.token);
       if (account.role === 'SECTION' && !parseSections(account.section).map(normalizeSection).includes(normalizeSection(data.section))) continue;
       socket.emit(event, data);
-    } catch {
-      socket.disconnect(true);
+    } catch (error) {
+      if (error.code === 'INVALID_SESSION') socket.disconnect(true);
     }
   }
 }
@@ -233,17 +247,17 @@ function disconnectUser(id) {
 
 async function authMiddleware(req, res, next) {
   const auth = req.headers.authorization || '';
-  const bearerToken = auth.startsWith('Bearer ') ? auth.slice(7) : '';
-  const queryToken = typeof req.query?.token === 'string' ? req.query.token : '';
-  const token = bearerToken || queryToken;
+  const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   if (!token) return res.status(401).json({ error: 'Unauthorized' });
   try {
     req.user = await verifiedSession(token);
+    res.set('Cache-Control', 'no-store');
     req.user.rawSection = req.user.section;
     req.user.sections = parseSections(req.user.section).map(normalizeSection);
     req.user.section = serializeSections(req.user.sections);
     return next();
   } catch (err) {
+    if (err.code !== 'INVALID_SESSION') return next(err);
     return res.status(401).json({ error: 'Invalid token' });
   }
 }
@@ -340,6 +354,20 @@ function sanitizeInput(data) {
   return sanitized;
 }
 
+function validateDisposition(payload, current = {}) {
+  // Partial updates retain omitted or null fields, just like db.updateRecord.
+  const filled = key => String(payload[key] ?? current[key] ?? '').trim() !== '';
+  const errors = [];
+  if (filled('referredTo') !== filled('dateReferred')) {
+    errors.push('Complete both Referred to and Date Referred, or leave both blank');
+  }
+  const sent = ['actionTaken', 'concernedUnits', 'dateSent'];
+  if (sent.some(filled) && !sent.every(filled)) {
+    errors.push('Complete Action Taken, Concerned Units and Date Sent together, or leave all three blank');
+  }
+  return errors;
+}
+
 function validateDates(payload) {
   const errors = [];
   const { dateReceived, targetDate, dateSent } = payload;
@@ -402,6 +430,7 @@ function coerceRemarksText(value) {
   }
 
   // Backward-compat: older records were stored like: "Email / Viber" or "Hard Copy".
+  if (!/^(email|viber|hard ?copy)(\s*\/\s*(email|viber|hard ?copy))*$/i.test(raw)) return raw;
   const tokens = raw
     .split('/')
     .map((part) => part.trim().toLowerCase())
@@ -467,7 +496,6 @@ function validAccountSection(value) {
 }
 security.install({
   validAccountSection, app, auth: authMiddleware, mc: requireRole(['MC']),
-  verifyToken: token => jwt.verify(token, jwtSecret),
   limiter: [loginLimiter, credentialAccountLimiter], sign: signToken, disconnect: disconnectUser,
 });
 
@@ -475,7 +503,7 @@ app.get('/auth/verify', authMiddleware, (req, res) => {
   res.json({ user: req.user });
 });
 
-// Refresh token — issues a new 8-hour token if the existing one is still valid
+// Compatibility for clients that request a refresh.
 app.post('/auth/refresh', authMiddleware, (req, res) => {
   const freshToken = signToken({ ...req.user, section: req.user.rawSection });
   res.json({ token: freshToken });
@@ -518,7 +546,83 @@ app.post('/control-numbers/preview', authMiddleware, async (req, res) => {
   res.json(result);
 });
 
-app.post('/records', authMiddleware, denyViewer, async (req, res) => {
+// Keep uploads temporary until the versioned record write succeeds.
+function withRecordFiles(save) {
+  return asyncHandler(async (req, res) => {
+    req.files ||= [];
+    try {
+      if (req.is('multipart/form-data')) {
+        try {
+          req.body = JSON.parse(req.body.record || '{}');
+        } catch {
+          return res.status(400).json({ error: 'Invalid record data' });
+        }
+      }
+      if (!req.body || typeof req.body !== 'object') req.body = {};
+      delete req.body.attachments;
+      delete req.body.subjectFileUrl;
+      await save(req, res);
+    } finally {
+      if (!req.filesSaved) {
+        for (const file of req.files) removeStoredFile(file.path);
+      }
+    }
+  });
+}
+
+function removeStoredFile(filePath) {
+  if (!filePath) return;
+  try {
+    fs.unlinkSync(filePath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Failed to remove attachment:', error);
+  }
+}
+
+async function fileDigest(filePath) {
+  const hash = require('node:crypto').createHash('sha256');
+  for await (const chunk of fs.createReadStream(filePath)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function duplicateUpload(files, kept = []) {
+  if (!files.length) return;
+  const hashes = new Set();
+  for (const file of kept) {
+    const stored = resolveStoredFilePath(file.url);
+    if (!file.digest && stored && fs.existsSync(stored)) file.digest = await fileDigest(stored);
+    if (file.digest) hashes.add(file.digest);
+  }
+  for (const file of files) {
+    file.digest = await fileDigest(file.path);
+    if (hashes.has(file.digest)) return file.originalname + ' has the same contents as another attachment. Remove the duplicate and try again.';
+    hashes.add(file.digest);
+  }
+}
+
+function storeFiles(files, record) {
+  if (!files.length) return [];
+  const month = sanitizeFolderName(getMonthFolder(record.dateReceived), 'unknown-month');
+  const section = sanitizeFolderName(record.section, 'general');
+  const dir = path.join(uploadDir, month, section);
+  fs.mkdirSync(dir, { recursive: true });
+  return files.map(file => {
+    const stored = file.filename + path.extname(file.originalname).toLowerCase();
+    const destination = path.join(dir, stored);
+    fs.renameSync(file.path, destination);
+    file.path = destination;
+    const decoded = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const name = (decoded.includes('\uFFFD') ? file.originalname : decoded).replace(/[\x00-\x1f]/g, '');
+    return { name, digest: file.digest, url: '/uploads/' + [month, section, stored].join('/') };
+  });
+}
+
+function selectedAttachment(req, record) {
+  return req.query.file === undefined ? record.attachments[0]
+    : record.attachments.find(file => file.url === req.query.file);
+}
+
+app.post('/records', authMiddleware, denyViewer, upload.array('file'), withRecordFiles(async (req, res) => {
   const payload = sanitizeInput(req.body);
   
   if (req.user.role === 'SECTION' && !req.user.sections.includes(payload.section)) {
@@ -534,11 +638,13 @@ app.post('/records', authMiddleware, denyViewer, async (req, res) => {
     return res.status(400).json({ error: lengthErrors.join('. ') });
   }
 
-  const dateErrors = validateDates(payload);
-  if (dateErrors.length > 0) {
-    return res.status(400).json({ error: dateErrors.join('. ') });
+  const errors = [...validateDates(payload), ...validateDisposition(payload)];
+  if (errors.length > 0) {
+    return res.status(400).json({ error: errors.join('. ') });
   }
   
+  const duplicate = await duplicateUpload(req.files);
+  if (duplicate) return res.status(400).json({ error: duplicate });
   const { mcCtrlNo, sectionCtrlNo } = await getNextControlNumbers(payload.section, payload.dateReceived, false);
   const remarksText = normalizeRemarks(payload);
   
@@ -550,8 +656,10 @@ app.post('/records', authMiddleware, denyViewer, async (req, res) => {
     mcCtrlNo, 
     sectionCtrlNo, 
     remarks: remarksText,
-    status: initialStatus
+    status: initialStatus,
+    attachments: storeFiles(req.files, payload),
   });
+  req.filesSaved = true;
   
   // Create audit log for record creation
   await db.createAuditLog({
@@ -576,7 +684,7 @@ app.post('/records', authMiddleware, denyViewer, async (req, res) => {
   }
   
   res.json(recordWithRemarks);
-});
+}));
 
 async function visibleRecords(req) {
   const { section, startDate, endDate, actionTaken, search } = req.query;
@@ -593,7 +701,7 @@ async function visibleRecords(req) {
   return rows.filter(row => {
     if ((startDate && row.dateReceived < startDate) || (endDate && row.dateReceived > endDate)) return false;
     if (actionTaken && row.actionTaken !== actionTaken) return false;
-    return !term || [row.mcCtrlNo, row.sectionCtrlNo, row.section, row.subjectText, row.fromValue,
+    return !term || [row.mcCtrlNo, row.sectionCtrlNo, row.section, row.subjectText, ...row.attachments.map(file => file.name), row.fromValue,
       row.receivedBy, row.actionTaken, row.remarks, row.concernedUnits].some(value =>
         String(value ?? '').toLowerCase().includes(term));
   });
@@ -689,7 +797,10 @@ app.get('/records/check-duplicate', authMiddleware, asyncHandler(async (req, res
   }
 
   // Section users can only check their own section(s)
-  const resolvedSection = req.user.role === 'SECTION' ? (req.user.sections[0] || req.user.section) : (section || null);
+  const resolvedSection = section || (req.user.role === 'SECTION' ? req.user.sections[0] : null);
+  if (req.user.role === 'SECTION' && (!resolvedSection || !req.user.sections.includes(resolvedSection))) {
+    return res.status(403).json({ error: 'Choose a section assigned to your account.' });
+  }
 
   const matches = await db.findDuplicates({
     subjectText: subjectText.trim(),
@@ -711,7 +822,7 @@ app.get('/records/:id', authMiddleware, async (req, res) => {
   res.json(record);
 });
 
-app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
+const updateWithFiles = withRecordFiles(async (req, res) => {
   try {
     const record = await db.getRecord(req.params.id);
     if (!record) return res.status(404).json({ error: 'Not found' });
@@ -719,20 +830,39 @@ app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
       return res.status(403).json({ error: 'Forbidden' });
     }
     
-    const payload = sanitizeInput(req.body);
+    const fileOnly = req.method !== 'PUT';
+    const payload = fileOnly ? {} : sanitizeInput(req.body);
+    if (req.method === 'POST' && !req.files.length) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+    if (req.method === 'DELETE') {
+      const file = selectedAttachment(req, record);
+      if (!file) return res.status(404).json({ error: 'No file to remove' });
+      payload.removeFiles = [file.url];
+    }
+    if (req.user.role === 'SECTION' && payload.section && !req.user.sections.includes(payload.section)) {
+      return res.status(403).json({ error: 'Forbidden' });
+    }
+    const remove = payload.removeFiles ?? [];
+    if (!Array.isArray(remove) || remove.some(url => !record.attachments.some(file => file.url === url))) {
+      return res.status(400).json({ error: 'Unknown attachment' });
+    }
+    const kept = record.attachments.filter(file => !remove.includes(file.url));
     const lengthErrors = validateFieldLengths(payload);
     if (lengthErrors.length > 0) {
       return res.status(400).json({ error: lengthErrors.join('. ') });
     }
-    const dateErrors = validateDates(payload);
-    if (dateErrors.length > 0) {
-      return res.status(400).json({ error: dateErrors.join('. ') });
+    const errors = [...validateDates(payload), ...(fileOnly ? [] : validateDisposition(payload, record))];
+    if (errors.length > 0) {
+      return res.status(400).json({ error: errors.join('. ') });
     }
     
-    const remarksText = normalizeRemarks(payload);
+    const editsRemarks = ['remarksCustom', 'remarksEmail', 'remarksViber', 'remarksHardCopy', 'remarksCustomText']
+      .some(key => Object.hasOwn(payload, key));
+    const remarksText = editsRemarks ? normalizeRemarks(payload) : record.remarks;
     
     // Calculate new status based on updates
-    const newStatus = db.calculateStatus({ 
+    const newStatus = fileOnly ? record.status : db.calculateStatus({
       ...record, 
       ...payload,
     });
@@ -759,12 +889,26 @@ app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
       }
     });
     
-    const updated = await db.updateRecord(req.params.id, { 
-      ...payload, 
+    const duplicate = await duplicateUpload(req.files, kept);
+    if (duplicate) return res.status(400).json({ error: duplicate });
+    const attachments = [...kept, ...storeFiles(req.files, { ...record, ...payload })];
+    if (remove.length || req.files.length) {
+      const names = files => files.map(file => file.name).join(', ');
+      changes.push({ fieldName: 'attachments', oldValue: names(record.attachments), newValue: names(attachments) });
+    }
+    const updated = await db.updateRecord(req.params.id, {
+      ...payload,
+      version: payload.version ?? record.version,
+      updatedBy: req.user.username,
+      attachments,
       remarks: remarksText, 
       status: newStatus 
     });
     
+    if (!updated) return res.status(404).json({ error: 'Not found' });
+    req.filesSaved = true;
+    remove.forEach(url => removeStoredFile(resolveStoredFilePath(url)));
+
     // Create audit logs for each changed field
     for (const change of changes) {
       await db.createAuditLog({
@@ -805,6 +949,10 @@ app.put('/records/:id', authMiddleware, denyViewer, async (req, res) => {
   }
 });
 
+app.put('/records/:id', authMiddleware, denyViewer, upload.array('file'), updateWithFiles);
+app.post('/records/:id/upload', authMiddleware, denyViewer, upload.array('file'), updateWithFiles);
+app.delete('/records/:id/file', authMiddleware, denyViewer, updateWithFiles);
+
 app.delete('/records/:id', authMiddleware, denyViewer, asyncHandler(async (req, res) => {
   const record = await db.getRecord(req.params.id);
   if (!record) return res.status(404).json({ error: 'Not found' });
@@ -831,6 +979,7 @@ app.delete('/records/:id', authMiddleware, denyViewer, asyncHandler(async (req, 
   const { section, dateReceived } = record;
   
   await db.deleteRecord(req.params.id);
+  record.attachments.forEach(file => removeStoredFile(resolveStoredFilePath(file.url)));
   
   // Reset counters for this section/date to avoid gaps
   try {
@@ -845,7 +994,7 @@ app.delete('/records/:id', authMiddleware, denyViewer, asyncHandler(async (req, 
     
     // Emit real-time event (includes deleter username so clients can ignore their own actions)
     if (io) {
-      await broadcastRecord('record_deleted', { id: req.params.id, section, dateReceived, _actionBy: req.user.username });
+      await broadcastRecord('record_deleted', { id: record.id, section, dateReceived, _actionBy: req.user.username });
     }
     
     return res.json({ 
@@ -864,42 +1013,16 @@ app.delete('/records/:id', authMiddleware, denyViewer, asyncHandler(async (req, 
   }
 }));
 
-app.post('/records/:id/upload', authMiddleware, denyViewer, upload.single('file'), async (req, res) => {
+app.get('/records/:id/file', authMiddleware, asyncHandler(async (req, res) => {
   const record = await db.getRecord(req.params.id);
   if (!record) return res.status(404).json({ error: 'Not found' });
   if (req.user.role === 'SECTION' && !req.user.sections.includes(record.section)) {
     return res.status(403).json({ error: 'Forbidden' });
   }
-  if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+  const file = selectedAttachment(req, record);
+  if (!file) return res.status(404).json({ error: 'No file' });
 
-  const monthFolder = sanitizeFolderName(getMonthFolder(record.dateReceived), 'unknown-month');
-  const sectionFolder = sanitizeFolderName(record.section, 'general');
-  const targetDir = path.join(uploadDir, monthFolder, sectionFolder);
-  if (!fs.existsSync(targetDir)) {
-    fs.mkdirSync(targetDir, { recursive: true });
-  }
-
-  const ext = path.extname(req.file.originalname || '').toLowerCase();
-  const storedName = `${req.file.filename}${ext}`;
-  const tempPath = path.join(uploadDir, req.file.filename);
-  const finalPath = path.join(targetDir, storedName);
-  if (tempPath !== finalPath && fs.existsSync(tempPath)) {
-    await fs.promises.rename(tempPath, finalPath);
-  }
-  const fileUrl = `/uploads/${monthFolder}/${sectionFolder}/${storedName}`;
-  const updated = await db.updateRecordFile(req.params.id, { subjectFileUrl: fileUrl, updatedBy: req.user.username });
-  res.json(updated);
-});
-
-app.get('/records/:id/file', authMiddleware, async (req, res) => {
-  const record = await db.getRecord(req.params.id);
-  if (!record) return res.status(404).json({ error: 'Not found' });
-  if (req.user.role === 'SECTION' && !req.user.sections.includes(record.section)) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-  if (!record.subjectFileUrl) return res.status(404).json({ error: 'No file' });
-
-  const filePath = resolveStoredFilePath(record.subjectFileUrl);
+  const filePath = resolveStoredFilePath(file.url);
   if (!filePath || !fs.existsSync(filePath)) return res.status(404).json({ error: 'File not found' });
 
   const ext = path.extname(filePath).toLowerCase();
@@ -908,33 +1031,11 @@ app.get('/records/:id/file', authMiddleware, async (req, res) => {
     '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   };
   const contentType = contentTypeByExt[ext] || 'application/octet-stream';
-  const fileName = path.basename(filePath);
-
+  res.attachment(file.name);
   res.setHeader('Content-Type', contentType);
-  res.setHeader('Content-Disposition', `inline; filename="${fileName}"`);
+  res.setHeader('Content-Disposition', res.getHeader('Content-Disposition').replace(/^attachment/, 'inline'));
   res.sendFile(filePath);
-});
-
-app.delete('/records/:id/file', authMiddleware, denyViewer, async (req, res) => {
-  const record = await db.getRecord(req.params.id);
-  if (!record) return res.status(404).json({ error: 'Not found' });
-  if (req.user.role === 'SECTION' && !req.user.sections.includes(record.section)) {
-    return res.status(403).json({ error: 'Forbidden' });
-  }
-  if (!record.subjectFileUrl) return res.status(404).json({ error: 'No file to remove' });
-
-  const filePath = resolveStoredFilePath(record.subjectFileUrl);
-  if (filePath && fs.existsSync(filePath)) {
-    try {
-      fs.unlinkSync(filePath);
-    } catch (error) {
-      console.error('Failed to delete file:', error);
-    }
-  }
-  
-  const updated = await db.updateRecordFile(req.params.id, { subjectFileUrl: null, updatedBy: req.user.username });
-  res.json(updated);
-});
+}));
 
 app.post('/export', authMiddleware, requireOfficeFeature(config.office, 'excelExport'), async (req, res) => {
   const { section } = req.body;
@@ -967,11 +1068,19 @@ app.post('/export', authMiddleware, requireOfficeFeature(config.office, 'excelEx
     { header: 'Date Sent', key: 'dateSent', width: 16 },
   ];
 
+  const firstAttachmentColumn = sheet.columns.length + 1;
   records.forEach((row) => {
-    const subject = row.subjectFileUrl
-      ? { text: row.subjectText || 'File', hyperlink: row.subjectFileUrl }
-      : row.subjectText;
-    sheet.addRow({ ...row, subjectText: subject, remarks: coerceRemarksText(row.remarks) });
+    const line = sheet.addRow({
+      ...row, remarks: coerceRemarksText(row.remarks),
+      dateReceived: displayDate(row.dateReceived), targetDate: displayDate(row.targetDate),
+      dateReferred: displayDate(row.dateReferred), dateSent: displayDate(row.dateSent),
+    });
+    row.attachments.forEach((file, index) => {
+      const column = sheet.getColumn(firstAttachmentColumn + index);
+      column.header = 'Attachment ' + (index + 1);
+      column.width = 32;
+      line.getCell(column.number).value = { text: file.name, hyperlink: file.url };
+    });
   });
 
   const buffer = await workbook.xlsx.writeBuffer();
@@ -1064,7 +1173,7 @@ app.post('/import/csv', authMiddleware, requireRole(['MC']), asyncHandler(async 
     const targetDate     = normalizeDate(cols[6]  || '');
     const receivedBy     = cols[7]  || '';
     const referredTo     = hasReferralColumns ? (cols[8] || '') : '';
-    const dateReferred   = hasReferralColumns ? (cols[9] || '') : '';
+    const dateReferred   = hasReferralColumns ? normalizeDate(cols[9] || '') : '';
     const actionTaken    = cols[8 + referralColumnCount] || '';
     const remarks        = cols[9 + referralColumnCount] || '';
     const concernedUnits = cols[10 + referralColumnCount] || '';
@@ -1124,7 +1233,7 @@ app.post('/export/csv', authMiddleware, asyncHandler(async (req, res) => {
   const headers = [
     'MC Ctrl No.', 'Section Ctrl No.', 'Section', 'Date Received', 'Subject',
     'From', 'Target Date', 'Received By', 'Referred to', 'Date Referred', 'Action Taken', 'Remarks',
-    'Concerned Units', 'Date Sent'
+    'Concerned Units', 'Date Sent', 'Attachments'
   ];
 
   const csvRows = [];
@@ -1132,22 +1241,13 @@ app.post('/export/csv', authMiddleware, asyncHandler(async (req, res) => {
 
   records.forEach((row) => {
     const values = [
-      row.mcCtrlNo || '',
-      row.sectionCtrlNo || '',
-      row.section || '',
-      row.dateReceived || '',
-      `"${(row.subjectText || '').replace(/"/g, '""')}"`,
-      row.fromValue || '',
-      row.targetDate || '',
-      row.receivedBy || '',
-      `"${(row.referredTo || '').replace(/"/g, '""')}"`,
-      `"${String(row.dateReferred ?? '').replace(/"/g, '""')}"`,
-      row.actionTaken || '',
-      `"${(coerceRemarksText(row.remarks) || '').replace(/"/g, '""')}"`,
-      row.concernedUnits || '',
-      row.dateSent || '',
+      row.mcCtrlNo, row.sectionCtrlNo, row.section, displayDate(row.dateReceived),
+      row.subjectText, row.fromValue, displayDate(row.targetDate), row.receivedBy,
+      row.referredTo, displayDate(row.dateReferred), row.actionTaken,
+      coerceRemarksText(row.remarks), row.concernedUnits, displayDate(row.dateSent),
+      row.attachments.map(file => file.name).join(' | '),
     ];
-    csvRows.push(values.join(','));
+    csvRows.push(values.map(value => '"' + String(value ?? '').replace(/"/g, '""').replace(/^[=+@-]/, c => "'" + c) + '"').join(','));
   });
 
   const csvContent = csvRows.join('\n');
@@ -1180,7 +1280,8 @@ app.get('/users/list', authMiddleware, asyncHandler(async (_req, res) => {
 // GET /users — full list for admin panel (MC only)
 app.get('/users', authMiddleware, requireRole(['MC']), asyncHandler(async (_req, res) => {
   const users = await db.listUsers();
-  res.json({ users });
+  const online = new Set(Array.from(io?.of('/').sockets.values() || [], socket => socket.user.id));
+  res.json({ users: users.map(user => ({ ...user, online: online.has(user.id) })) });
 }));
 
 app.put(
@@ -1267,8 +1368,15 @@ app.delete(
   }),
 );
 
-// Serve uploaded files — authentication required to prevent unauthorised file access
-app.use('/uploads', authMiddleware, express.static(uploadDir));
+// Older links must obey the same section restrictions as the record endpoint.
+app.use('/uploads', authMiddleware, asyncHandler(async (req, res, next) => {
+  if (req.user.role === 'SECTION') {
+    const rows = await db.listRecords({ sections: req.user.sections });
+    const allowed = rows.some(row => row.attachments.some(file => file.url === '/uploads' + req.path));
+    if (!allowed) return res.status(403).json({ error: 'Forbidden' });
+  }
+  next();
+}), express.static(uploadDir));
 
 // Global Error Handler (must be last) 
 app.use((err, req, res, next) => {
@@ -1413,19 +1521,22 @@ async function startServer() {
       socket.user = decoded;
       next();
     } catch (err) {
-      next(new Error('Invalid token'));
+      next(new Error(err.code === 'INVALID_SESSION' ? 'Invalid token' : 'Session check unavailable'));
     }
   });
   
   // Socket.IO connection handling
   io.on('connection', (socket) => {
+    security.trackConnection(socket);
     socket.join('user:' + socket.user.id);
-    const checkSession = setInterval(() => {
-      verifiedSession(socket.handshake.auth.token).catch(() => socket.disconnect(true));
-    }, 15000);
+    trackEditors(socket);
+    const check = () => verifiedSession(socket.handshake.auth.token).catch(error => {
+      if (error.code === 'INVALID_SESSION') socket.disconnect(true);
+    });
+    const checkSession = setInterval(check, 15000);
     checkSession.unref();
     socket.once('disconnect', () => clearInterval(checkSession));
-    verifiedSession(socket.handshake.auth.token).catch(() => socket.disconnect(true));
+    check();
     console.log(`User connected: ${socket.user.username} (${socket.user.role})`);
     
     socket.on('disconnect', () => {
@@ -1436,10 +1547,48 @@ async function startServer() {
   return server;
 }
 
+// Only authenticated editors of the same record receive the presence list.
+function trackEditors(socket) {
+  let room;
+  let generation = 0;
+  function publish(key) {
+    const ids = io.of('/').adapter.rooms.get(key);
+    if (!ids) return;
+    const names = Array.from(ids, id => io.of('/').sockets.get(id)?.user.username).filter(Boolean);
+    io.to(key).emit('record_editors', { id: key.slice(5), names: [...new Set(names)] });
+  }
+  function leave() {
+    generation++;
+    if (!room) return;
+    socket.leave(room);
+    publish(room);
+    room = null;
+  }
+  socket.on('disconnecting', leave);
+  socket.on('editing', async id => {
+    leave();
+    if (!Number.isSafeInteger(id) || id < 1 || socket.user.role === 'VIEWER') return;
+    const request = generation;
+    try {
+      const user = await verifiedSession(socket.handshake.auth.token);
+      const record = await db.getRecord(id);
+      if (!record || !socket.connected || generation !== request) return;
+      if (user.role === 'SECTION' && !parseSections(user.section).map(normalizeSection).includes(normalizeSection(record.section))) return;
+      room = 'edit:' + id;
+      socket.join(room);
+      publish(room);
+    } catch (error) {
+      if (error.code === 'INVALID_SESSION') socket.disconnect(true);
+    }
+  });
+}
+
 // ── Graceful Shutdown ────────────────────────────────────────────────────────
 function gracefulShutdown(signal) {
   console.log(`\nReceived ${signal}. Shutting down gracefully…`);
   if (server) {
+    io?.emit('server_shutdown');
+    io?.disconnectSockets(true);
     server.close(async () => {
       console.log('HTTP server closed.');
       try {

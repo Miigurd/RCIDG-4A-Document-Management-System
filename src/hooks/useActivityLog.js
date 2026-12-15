@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { makeApiFetch } from '../utils';
 
 // ─── Log display helpers ──────────────────────────────────────────────────────
@@ -87,15 +87,36 @@ export function useActivityLog({ authToken, activeSection, showToast }) {
   const [activityLogActionFilter, setActivityLogActionFilter] = useState('ALL');
 
   const apiFetch = makeApiFetch(authToken);
+  const requestId = useRef(0);
+  const [loadingLogs, setLoadingLogs] = useState(false);
 
   useEffect(() => {
+    // Discard earlier responses when changing section or signing in as another account.
+    requestId.current++;
+    if (!authToken) {
+      setActivityLogs([]);
+      setActivityLogSearch('');
+      setActivityLogActionFilter('ALL');
+    }
     if (activeSection === 'Activity Log' && authToken) {
+      let timer;
+      const refresh = () => {
+        clearTimeout(timer);
+        timer = setTimeout(loadActivityLogs, 250);
+      };
+      setLoadingLogs(true);
       loadActivityLogs();
+      window.addEventListener('dms-record-change', refresh);
+      return () => {
+        clearTimeout(timer);
+        window.removeEventListener('dms-record-change', refresh);
+      };
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, authToken]);
 
   const loadActivityLogs = async () => {
+    const request = ++requestId.current;
     try {
       const response = await apiFetch('/audit-logs?limit=500&offset=0');
       const raw = response.logs || [];
@@ -126,9 +147,11 @@ export function useActivityLog({ authToken, activeSection, showToast }) {
         return { ...log, section: info.section || null, sectionCtrlNo: info.sectionCtrlNo || null, mcCtrlNo: info.mcCtrlNo || null };
       });
 
-      setActivityLogs(enriched);
+      if (requestId.current === request) setActivityLogs(enriched);
     } catch (error) {
-      showToast('error', 'Error', `Failed to load activity logs: ${error.message}`);
+      if (requestId.current === request) showToast('error', 'Unable to load activity', error.message);
+    } finally {
+      if (requestId.current === request) setLoadingLogs(false);
     }
   };
 
@@ -153,7 +176,7 @@ export function useActivityLog({ authToken, activeSection, showToast }) {
   }, [activityLogs, activityLogSearch, activityLogActionFilter]);
 
   return {
-    activityLogs,
+    activityLogs, loadingLogs,
     activityLogSearch, setActivityLogSearch,
     activityLogActionFilter, setActivityLogActionFilter,
     filteredActivityLogs,

@@ -95,7 +95,7 @@ describe('DMS Working API Tests', () => {
         from: 'Test User',
         nature: 'Test Record',
         classification: 'Internal',
-        actionTaken: 'Pending',
+        actionTaken: '',
         remarks: 'Test remarks'
       };
 
@@ -142,7 +142,7 @@ describe('DMS Working API Tests', () => {
 
     test('PUT /records/:id - should update record', async () => {
       const updates = {
-        actionTaken: 'Completed',
+        actionTaken: 'Completed', concernedUnits: 'IND', dateSent: '2026-02-19',
         remarks: 'Updated remarks'
       };
 
@@ -165,7 +165,7 @@ describe('DMS Working API Tests', () => {
           from: 'To Delete',
           nature: 'Test',
           classification: 'Internal',
-          actionTaken: 'Filed'
+          actionTaken: 'Filed', concernedUnits: 'IND', dateSent: '2026-02-18'
         });
 
       const deleteId = createResponse.body.id;

@@ -1,4 +1,6 @@
-import { useState, useRef, useEffect, useMemo } from 'react';
+import SearchField from './SearchField';
+import DateField from './DateField';
+import { useMemo } from 'react';
 import { SECTIONS } from '../constants';
 
 
@@ -29,7 +31,7 @@ export default function Toolbar({
   displayRecords,
   totalRecords,
   onOpenSignatoriesModal,
-  handleExportCsv,
+  exporting, handleExportCsv,
   handleExportExcel,
   refreshRecords,
   isLoadingRecords,
@@ -39,9 +41,6 @@ export default function Toolbar({
   activityLogActionFilter, setActivityLogActionFilter,
 }) {
 
-  // All hooks must be at the top level
-  const [searchLocal, setSearchLocal] = useState(search);
-  const debounceTimer = useRef(null);
   const currentYear = new Date().getFullYear();
   const availableYears = useMemo(() => {
     const yearSet = new Set([String(currentYear)]);
@@ -51,25 +50,11 @@ export default function Toolbar({
     });
     return Array.from(yearSet).sort((a, b) => Number(b) - Number(a)); // newest first
   }, [records, currentYear]);
-  useEffect(() => { setSearchLocal(search); }, [search]);
-
-  const handleSearchChange = (e) => {
-    const val = e.target.value;
-    setSearchLocal(val);
-    clearTimeout(debounceTimer.current);
-    debounceTimer.current = setTimeout(() => setSearch(val), 250);
-  };
-
   if (activeSection === 'Activity Log') {
     return (
       <div className="toolbar">
         <div className="toolbar__row toolbar__row--main">
-          <input
-            className="toolbar__input"
-            placeholder="Search logs…"
-            value={activityLogSearch}
-            onChange={(e) => setActivityLogSearch(e.target.value)}
-          />
+          <SearchField placeholder="Search logs…" value={activityLogSearch} onChange={setActivityLogSearch} />
           <select
             value={activityLogActionFilter}
             onChange={(e) => setActivityLogActionFilter(e.target.value)}
@@ -81,8 +66,8 @@ export default function Toolbar({
             <option value="DELETE">Delete</option>
             <option value="OTHER">Other</option>
           </select>
-          {activityLogActionFilter !== 'ALL' && (
-            <button type="button" className="toolbar__clear-filters" onClick={() => setActivityLogActionFilter('ALL')}>Clear</button>
+          {(activityLogSearch || activityLogActionFilter !== 'ALL') && (
+            <button type="button" className="toolbar__clear-filters" onClick={() => { setActivityLogSearch(''); setActivityLogActionFilter('ALL'); }}>Clear All</button>
           )}
           {apiError && <div className="form-panel__error">{apiError}</div>}
         </div>
@@ -98,14 +83,8 @@ export default function Toolbar({
 
       {/* Row 1 — Search + Filters */}
       <div className="toolbar__row toolbar__row--main toolbar__row--records">
-        <input
-          className="toolbar__input"
-          placeholder="Search records…"
-          value={searchLocal}
-          onChange={handleSearchChange}
-          title="Smart search: type freely, or prefix with ctrl: subject: from: by: status: unit: to target a specific field. Multiple terms are AND-coupled."
-        />
-
+        <SearchField placeholder="Search records…" value={search} onChange={setSearch}
+          title="Smart search: type freely, or prefix with ctrl: subject: from: by: status: unit: to target a specific field. Multiple terms are AND-coupled." />
         {activeSection === 'MC Master List' && (
           <select
             aria-label="Filter by section"
@@ -168,8 +147,8 @@ export default function Toolbar({
         <div className="toolbar__date-row">
           <div className="toolbar__date">
             <label className="toolbar__date-label">
-              From
-              <input
+              <span className="required-label">From</span>
+              <DateField
                 type="date"
                 value={dateFrom}
                 onChange={(e) => setDateFrom(e.target.value)}
@@ -178,7 +157,7 @@ export default function Toolbar({
             </label>
             <label className="toolbar__date-label">
               To
-              <input
+              <DateField
                 type="date"
                 value={dateTo}
                 onChange={(e) => setDateTo(e.target.value)}
@@ -189,7 +168,7 @@ export default function Toolbar({
 
           {isFiltered && (
             <button type="button" className="toolbar__clear-filters" onClick={clearFilters}>
-              Clear Filters
+              Clear All
             </button>
           )}
         </div>
@@ -213,16 +192,16 @@ export default function Toolbar({
         </button>
         <div className="toolbar__exports">
           {onOpenSignatoriesModal && (
-            <button type="button" onClick={onOpenSignatoriesModal}>
-              Export PDF
+            <button type="button" disabled={Boolean(exporting)} onClick={onOpenSignatoriesModal}>
+              {exporting === 'PDF' ? 'Preparing PDF…' : 'Export PDF'}
             </button>
           )}
-          <button type="button" onClick={handleExportCsv}>
-            Export CSV
+          <button type="button" disabled={Boolean(exporting)} onClick={handleExportCsv}>
+            {exporting === 'CSV' ? 'Preparing CSV…' : 'Export CSV'}
           </button>
           {handleExportExcel && (
-            <button type="button" onClick={handleExportExcel}>
-              Export Excel
+            <button type="button" disabled={Boolean(exporting)} onClick={handleExportExcel}>
+              {exporting === 'Excel' ? 'Preparing Excel…' : 'Export Excel'}
             </button>
           )}
         </div>

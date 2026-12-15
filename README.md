@@ -102,7 +102,13 @@ Set `NODE_ENV=production` for an operational installation. Before upgrading, bac
 
 ### Authenticator setup and account recovery
 
-Each account supports one signed-in DMS page at a time. A same-tab refresh can resume the session within 15 seconds. Closing the page releases the account for sign-in, and reopening the app requires signing in again. Restarting the DMS server invalidates sessions from the previous process. If a browser crashes or loses connectivity before it can send the sign-out request, the server releases the session within two minutes of its last heartbeat.
+Each account has one active session per running DMS server. There is no idle timeout. Any open live connection keeps the session reserved, and the browser also sends a heartbeat every 30 seconds. Use **Logout** before leaving a shared computer.
+
+As soon as the server detects that the last live connection has closed, another device can sign in with the usual credentials and authenticator if required. An abrupt power or network loss can take a few seconds to detect. Only a successful new sign-in invalidates the disconnected session. If nobody signs in, the original browser can reconnect while it still holds its credential. A new login reserves the account for up to five seconds while its first connection opens to prevent simultaneous sign-ins. This protection ends when the first connection opens.
+
+Stopping or restarting DMS ends the session. After an abrupt shutdown, a disconnected browser may still display its last screen until it can contact the server. An offline logout closes the local session immediately and retries server revocation when the app reconnects or reopens.
+
+DMS keeps the credential in memory. Open tabs can share it through a shared worker. A refresh or reopening DMS can require sign-in if the browser has discarded all DMS pages or stopped the worker. After a PC restart, reopening the same DMS address in the original browser profile can release the previous session immediately if site data is intact and the shared worker is supported. The value retained on disk can only release the prior session. Account security and permission changes can still revoke access.
 
 - MC accounts require an authenticator. Section staff can enroll or select **Continue Without Authenticator**. Viewers sign in with a password. Promoting an account without an authenticator to MC requires activation.
 - Section staff can manage **Authenticator** in the sidebar. Enabling it requires their password and a code from the new authenticator. Disabling it requires their password and a code from the enrolled authenticator. Either change signs the user out.
@@ -137,6 +143,12 @@ Production startup retires shipped default passwords. MC accounts without an aut
 | `server/scripts/` | Database maintenance utilities and Socket.IO connection check |
 | `desktop/` | Electron main process |
 | `scripts/` | CSV import client and Windows launch, setup, update and network utilities |
+
+Use **Add New File** in either record form to choose one or more PDF or DOCX files. Repeat to append more. Each file has its own size limit (50 MB by default, configured with `MAX_FILE_SIZE_MB`). Removing a saved attachment takes effect when you save the edit. Use **Undo** before saving to keep it. Deleting a record also deletes its attachments.
+
+In **Add New Record** and **Edit Record**, complete **Referred to** and **Date Referred** together. If you enter **Action Taken**, **Concerned Units** or **Date Sent**, complete all three. Either group may be left entirely blank. For older records with incomplete groups, complete or clear those groups before saving an edit.
+
+Open a record to view its attachments. The standard and expanded tables show only the subject in the Subject column. You can still search by filename. Older attachments display their stored filenames. CSV, Excel and PDF exports list filenames and do not contain the file contents.
 
 The server reads its configuration from `server/.env`. Its default record store is `server/data/dms.sqlite`, and documents live in `server/uploads/`. These files stay local. Back up the database and uploads together. Use a SQLite online backup or stop the server before taking a filesystem copy.
 

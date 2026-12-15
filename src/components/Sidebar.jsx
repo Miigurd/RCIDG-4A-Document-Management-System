@@ -9,7 +9,11 @@ export default function Sidebar({
   onPasswordChanged, onAuthenticatorChanged, officeName = 'DMS',
 }) {
   const logoutDialog = useRef(null);
-  const authenticatorEnabled = isMc || currentUser?.authenticatorEnabled !== false;
+  const isViewer = currentUser?.role === 'VIEWER';
+  // Previously enrolled Viewers still need their code to change passwords or turn it off.
+  const authenticatorEnabled = isMc || (isViewer
+    ? currentUser.authenticatorEnabled === true
+    : currentUser?.authenticatorEnabled !== false);
   return (
     <aside className="sidebar" aria-label="Dashboard Sidebar">
       <div className="sidebar__brand">
@@ -26,10 +30,10 @@ export default function Sidebar({
         {navItems.map((item) => {
           const sectionKey = Object.keys(SECTION_LABELS).find((k) => SECTION_LABELS[k] === item);
           const allowed =
-            (item === 'MC Master List' && isMc) ||
+            (item === 'MC Master List' && (isMc || currentUser?.role === 'VIEWER')) ||
             (item === 'Activity Log') ||
             (item === 'User Management' && isMc) ||
-            (sectionKey && (isMc || parseSections(currentUser?.section).includes(sectionKey)));
+            (sectionKey && (isMc || currentUser?.role === 'VIEWER' || parseSections(currentUser?.section).includes(sectionKey)));
 
           return (
             <button
@@ -69,7 +73,7 @@ export default function Sidebar({
         <span className="sidebar__profile-name">{currentUser?.username}</span>
         <div className="sidebar__profile-actions">
           <ChangePassword token={authToken} onChanged={onPasswordChanged} authenticatorEnabled={authenticatorEnabled} />
-          {!isMc && (
+          {!isMc && (!isViewer || authenticatorEnabled) && (
             <AuthenticatorSettings
               token={authToken}
               authenticatorEnabled={authenticatorEnabled}

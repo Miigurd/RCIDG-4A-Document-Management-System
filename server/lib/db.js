@@ -81,7 +81,7 @@ async function initDb() {
       // Column already exists, ignore error
     }
     const recordColumns = await allSqlite('PRAGMA table_info(records);');
-    for (const column of ['referredTo', 'dateReferred']) {
+    for (const column of ['referredTo', 'dateReferred', 'attachments']) {
       if (!recordColumns.some(({ name }) => name === column)) {
         await runSqlite(`ALTER TABLE records ADD COLUMN "${column}" TEXT;`);
       }
@@ -286,10 +286,12 @@ async function initDb() {
       `CREATE INDEX IF NOT EXISTS idx_audit_logs_performedBy ON audit_logs(performedBy);`,
     );
   }
+  if (!isSqlite) await pgPool.query('ALTER TABLE records ADD COLUMN IF NOT EXISTS attachments TEXT');
   await migratePsmuSection();
   const columns = {
     pending: 'INTEGER DEFAULT 0 NOT NULL',
     session_version: 'INTEGER DEFAULT 1 NOT NULL',
+    last_login: 'TEXT',
     active_session: 'TEXT',
     active_until: 'BIGINT',
     active_version: 'INTEGER',
@@ -633,6 +635,22 @@ async function getNextCounter({ scope, section, dateReceived }) {
   return next;
 }
 
+function hydrateRecord(row) {
+  if (!row) return row;
+  if (!isSqlite) {
+    for (const key of ['mcCtrlNo', 'sectionCtrlNo', 'dateReceived', 'subjectText', 'subjectFileUrl',
+      'fromValue', 'fromType', 'targetDate', 'targetDateMode', 'receivedBy', 'actionTaken',
+      'concernedUnits', 'dateSent', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt']) {
+      row[key] = row[key.toLowerCase()];
+    }
+  }
+  if (['Pending', 'Overdue'].includes(row.status) || !row.status) row.status = calculateStatus(row);
+  const url = row.subjectFileUrl;
+  row.attachments = row.attachments ? JSON.parse(row.attachments)
+    : url ? [{ url, name: path.basename(url) }] : [];
+  return row;
+}
+
 async function createRecord(payload) {
   const now = new Date().toISOString();
   const record = {
@@ -641,7 +659,7 @@ async function createRecord(payload) {
     section: payload.section,
     dateReceived: payload.dateReceived,
     subjectText: payload.subjectText,
-    subjectFileUrl: payload.subjectFileUrl || null,
+    subjectFileUrl: payload.attachments?.[0]?.url || payload.subjectFileUrl || null,
     fromValue: payload.fromValue,
     fromType: payload.fromType,
     targetDate: payload.targetDate,
@@ -665,8 +683,8 @@ async function createRecord(payload) {
       `INSERT INTO records (
         mcCtrlNo, sectionCtrlNo, section, dateReceived, subjectText, subjectFileUrl,
         fromValue, fromType, targetDate, targetDateMode, receivedBy, actionTaken,
-        remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred"
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+        remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred", attachments
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
       [
         record.mcCtrlNo,
         record.sectionCtrlNo,
@@ -690,17 +708,18 @@ async function createRecord(payload) {
         record.updatedAt,
         record.referredTo,
         record.dateReferred,
+        payload.attachments ? JSON.stringify(payload.attachments) : null,
       ]
     );
-    return { id: result.lastID, ...record };
+    return getRecord(result.lastID);
   }
 
   const insert = await pgPool.query(
     `INSERT INTO records (
       mcCtrlNo, sectionCtrlNo, section, dateReceived, subjectText, subjectFileUrl,
       fromValue, fromType, targetDate, targetDateMode, receivedBy, actionTaken,
-      remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred"
-    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22)
+      remarks, concernedUnits, dateSent, status, createdBy, updatedBy, createdAt, updatedAt, "referredTo", "dateReferred", attachments
+    ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23)
     RETURNING *;`,
     [
       record.mcCtrlNo,
@@ -725,9 +744,10 @@ async function createRecord(payload) {
       record.updatedAt,
       record.referredTo,
       record.dateReferred,
+      payload.attachments ? JSON.stringify(payload.attachments) : null,
     ]
   );
-  return insert.rows[0];
+  return hydrateRecord(insert.rows[0]);
 }
 
 async function listRecords(filters = {}) {
@@ -739,34 +759,28 @@ async function listRecords(filters = {}) {
     const baseWhere = "mcCtrlNo IS NOT NULL AND TRIM(mcCtrlNo) <> '' AND sectionCtrlNo IS NOT NULL AND TRIM(sectionCtrlNo) <> '' AND section IS NOT NULL AND TRIM(section) <> ''";
     if (sectionList) {
       const ph = sectionList.map(() => '?').join(', ');
-      return await allSqlite(`SELECT * FROM records WHERE ${baseWhere} AND section IN (${ph}) ORDER BY dateReceived ASC;`, sectionList);
+      return (await allSqlite(`SELECT * FROM records WHERE ${baseWhere} AND section IN (${ph}) ORDER BY dateReceived ASC;`, sectionList)).map(hydrateRecord);
     }
-    return await allSqlite(`SELECT * FROM records WHERE ${baseWhere} ORDER BY dateReceived ASC;`);
+    return (await allSqlite(`SELECT * FROM records WHERE ${baseWhere} ORDER BY dateReceived ASC;`)).map(hydrateRecord);
   }
-  // PostgreSQL folds unquoted identifiers to lowercase. Keep the record fields
-  // consumed by the list, search, statistics, and workbook in the API's casing.
-  const fields = ['mcCtrlNo', 'sectionCtrlNo', 'dateReceived', 'subjectText', 'subjectFileUrl',
-    'fromValue', 'fromType', 'targetDate', 'targetDateMode', 'receivedBy', 'actionTaken',
-    'concernedUnits', 'dateSent', 'createdBy', 'updatedBy', 'createdAt', 'updatedAt'];
-  const aliases = fields.map(field => field + ' AS "' + field + '"').join(', ');
   const sectionClause = sectionList
     ? ' AND section IN (' + sectionList.map((_, index) => '$' + (index + 1)).join(', ') + ')'
     : '';
   const result = await pgPool.query(
-    `SELECT *, ${aliases} FROM records
+    `SELECT * FROM records
      WHERE mcCtrlNo IS NOT NULL AND BTRIM(mcCtrlNo) <> ''
        AND sectionCtrlNo IS NOT NULL AND BTRIM(sectionCtrlNo) <> ''
        AND section IS NOT NULL AND BTRIM(section) <> ''
      ${sectionClause} ORDER BY dateReceived ASC`,
     sectionList || []
   );
-  return result.rows;
+  return result.rows.map(hydrateRecord);
 }
 
 async function getRecord(id) {
-  if (isSqlite) return await getSqlite('SELECT * FROM records WHERE id = ?;', [id]);
+  if (isSqlite) return hydrateRecord(await getSqlite('SELECT * FROM records WHERE id = ?;', [id]));
   const result = await pgPool.query('SELECT * FROM records WHERE id = $1;', [id]);
-  return result.rows[0];
+  return hydrateRecord(result.rows[0]);
 }
 
 async function updateRecord(id, payload) {
@@ -795,7 +809,7 @@ async function updateRecord(id, payload) {
     section: payload.section ?? current.section,
     dateReceived: payload.dateReceived ?? current.dateReceived,
     subjectText: payload.subjectText ?? current.subjectText,
-    subjectFileUrl: payload.subjectFileUrl ?? current.subjectFileUrl,
+    subjectFileUrl: (payload.attachments || current.attachments)[0]?.url || null,
     fromValue: payload.fromValue ?? current.fromValue,
     fromType: payload.fromType ?? current.fromType,
     targetDate: payload.targetDate ?? current.targetDate,
@@ -836,7 +850,8 @@ async function updateRecord(id, payload) {
         updatedAt = ?,
         version = ?,
         "referredTo" = ?,
-        "dateReferred" = ?
+        "dateReferred" = ?,
+        attachments = ?
       WHERE id = ? AND version = ?;`,
       [
         fields.mcCtrlNo,
@@ -860,6 +875,7 @@ async function updateRecord(id, payload) {
         newVersion,
         fields.referredTo,
         fields.dateReferred,
+        JSON.stringify(payload.attachments || current.attachments),
         id,
         currentVersion,
       ]
@@ -898,7 +914,8 @@ async function updateRecord(id, payload) {
       updatedAt = $18,
       version = $19,
       "referredTo" = $20,
-      "dateReferred" = $21
+      "dateReferred" = $21,
+      attachments = $24
     WHERE id = $22 AND version = $23 RETURNING *;`,
     [
       fields.mcCtrlNo,
@@ -924,6 +941,7 @@ async function updateRecord(id, payload) {
       fields.dateReferred,
       id,
       currentVersion,
+      JSON.stringify(payload.attachments || current.attachments),
     ]
   );
   
@@ -935,32 +953,7 @@ async function updateRecord(id, payload) {
     throw error;
   }
   
-  return update.rows[0];
-}
-
-async function updateRecordFile(id, { subjectFileUrl, updatedBy }) {
-  const now = new Date().toISOString();
-  if (isSqlite) {
-    await runSqlite(
-      `UPDATE records SET
-        subjectFileUrl = ?,
-        updatedBy = ?,
-        updatedAt = ?
-      WHERE id = ?;`,
-      [subjectFileUrl, updatedBy || null, now, id]
-    );
-    return await getRecord(id);
-  }
-
-  const update = await pgPool.query(
-    `UPDATE records SET
-      subjectFileUrl = $1,
-      updatedBy = $2,
-      updatedAt = $3
-    WHERE id = $4 RETURNING *;`,
-    [subjectFileUrl, updatedBy || null, now, id]
-  );
-  return update.rows[0];
+  return hydrateRecord(update.rows[0]);
 }
 
 async function deleteRecord(id) {
@@ -1150,10 +1143,10 @@ async function findDuplicates({ subjectText, fromValue, dateReceived, section, e
 
   let dateMin, dateMax;
   if (dateReceived) {
-    const base = new Date(`${dateReceived}T00:00:00`);
+    const base = new Date(`${dateReceived}T00:00:00Z`);
     if (!Number.isNaN(base.getTime())) {
-      const d1 = new Date(base); d1.setDate(d1.getDate() - 30);
-      const d2 = new Date(base); d2.setDate(d2.getDate() + 30);
+      const d1 = new Date(base); d1.setUTCDate(d1.getUTCDate() - 30);
+      const d2 = new Date(base); d2.setUTCDate(d2.getUTCDate() + 30);
       dateMin = d1.toISOString().slice(0, 10);
       dateMax = d2.toISOString().slice(0, 10);
     }
@@ -1170,17 +1163,17 @@ async function findDuplicates({ subjectText, fromValue, dateReceived, section, e
     return await allSqlite(sql, params);
   }
 
-  let sql = `SELECT id, "mcCtrlNo", "sectionCtrlNo", "subjectText", "fromValue", "dateReceived", section
-             FROM records WHERE LOWER(TRIM("subjectText")) = $1`;
+  let sql = `SELECT id, mcCtrlNo AS "mcCtrlNo", sectionCtrlNo AS "sectionCtrlNo", subjectText AS "subjectText", fromValue AS "fromValue", dateReceived AS "dateReceived", section
+             FROM records WHERE LOWER(TRIM(subjectText)) = $1`;
   const params = [normalizedSubject];
   let idx = 2;
   if (section) { sql += ` AND section = $${idx}`; params.push(section); idx++; }
   if (dateMin && dateMax) {
-    sql += ` AND "dateReceived" >= $${idx} AND "dateReceived" <= $${idx + 1}`;
+    sql += ` AND dateReceived >= $${idx} AND dateReceived <= $${idx + 1}`;
     params.push(dateMin, dateMax); idx += 2;
   }
   if (excludeId) { sql += ` AND id != $${idx}`; params.push(excludeId); }
-  sql += ' ORDER BY "dateReceived" DESC LIMIT 5;';
+  sql += ' ORDER BY dateReceived DESC LIMIT 5;';
   const result = await pgPool.query(sql, params);
   return result.rows;
 }
@@ -1336,9 +1329,9 @@ function calculateStatus(record) {
 
 async function listUsers() {
   if (isSqlite) {
-    return await allSqlite('SELECT id, username, role, section, pending, isActive, createdAt FROM users ORDER BY role ASC, username ASC;');
+    return await allSqlite('SELECT id, username, role, section, pending, isActive, createdAt, last_login AS lastLogin FROM users ORDER BY role ASC, username ASC;');
   }
-  const result = await pgPool.query('SELECT id, username, role, section, pending, isActive AS "isActive", createdAt AS "createdAt" FROM users ORDER BY role ASC, username ASC;');
+  const result = await pgPool.query('SELECT id, username, role, section, pending, isActive AS "isActive", createdAt AS "createdAt", last_login AS "lastLogin" FROM users ORDER BY role ASC, username ASC;');
   return result.rows;
 }
 
@@ -1414,7 +1407,6 @@ module.exports = {
     listRecords,
     getRecord,
     updateRecord,
-    updateRecordFile,
     deleteRecord,
     resetCountersForSection,
     validateControlNumbers,

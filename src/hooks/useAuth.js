@@ -1,64 +1,68 @@
 import { credentialRequest } from '../accountCredentials';
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect } from 'react';
 import { API_BASE, DEFAULT_FROM, RECEIVED_BY, SECTION_LABELS, parseSections } from '../constants';
 
-/** Parse the exp claim from a JWT without a library */
-function getTokenExpiry(token) {
-  try {
-    const payload = JSON.parse(atob(token.split('.')[1]));
-    return payload.exp ? payload.exp * 1000 : null; // convert to ms
-  } catch {
-    return null;
+import { saveSession, forgetSession, readSession } from '../sessionMemory';
+
+// The only value persisted across browser restarts can revoke a session, never resume it.
+export const tabSession = { token: '', user: null, sessionId: '' };
+const sessionKey = 'dms.session';
+
+function remember(data) {
+  Object.assign(tabSession, { token: data.token, user: data.user, sessionId: data.sessionId || '' });
+  if (data.sessionId) {
+    saveSession(data.sessionId, data.token);
+    localStorage.setItem(sessionKey, data.sessionId);
   }
 }
 
-// Keep credentials in memory except during a same-tab reload.
-export const tabSession = { token: '', user: null };
-const reloadKey = 'dms.reload';
+function clearIfCurrent(value) {
+  if (value && localStorage.getItem(sessionKey) === value) localStorage.removeItem(sessionKey);
+}
 
-export async function resumeOnReload(navigation = window.performance.getEntriesByType?.('navigation')[0]) {
-  try {
-    const saved = sessionStorage.getItem(reloadKey);
-    sessionStorage.removeItem(reloadKey);
-    if (!saved || navigation?.type !== 'reload') return;
-    const { token, expires } = JSON.parse(saved);
-    if (!token || !(expires > Date.now())) return;
-    const response = await fetch(API_BASE + '/auth/resume', {
-      method: 'POST', headers: { Authorization: 'Bearer ' + token },
-    });
-    if (!response.ok) return;
-    const data = await response.json();
-    if (data.token && data.user) {
-      tabSession.token = data.token;
-      tabSession.user = data.user;
-    }
-  } catch {
-    // Without a verified handoff, start at sign-in.
+async function sendLogout(id, token) {
+  const headers = token ? { Authorization: 'Bearer ' + token } : { 'X-DMS-Session': id };
+  const response = await fetch(API_BASE + (token ? '/auth/logout' : '/auth/release'), { method: 'POST', headers, keepalive: true });
+  if (response.ok || response.status === 401) clearIfCurrent('logout:' + id);
+  else throw new Error('Logout pending');
+}
+
+async function retryLogout() {
+  const pending = localStorage.getItem(sessionKey);
+  if (pending?.startsWith('logout:')) await sendLogout(pending.slice(7));
+}
+
+export async function restoreSession() {
+  const id = localStorage.getItem(sessionKey);
+  if (!id) return;
+  if (id.startsWith('logout:')) return retryLogout();
+  const token = await readSession(id);
+  if (localStorage.getItem(sessionKey) !== id || token === undefined) return;
+  if (!token) {
+    localStorage.setItem(sessionKey, 'logout:' + id);
+    return sendLogout(id);
+  }
+  const response = await fetch(API_BASE + '/auth/resume', {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token },
+  });
+  if (response.status === 401) return clearIfCurrent(id);
+  if (!response.ok) throw new Error('Session check unavailable');
+  const data = await response.json();
+  if (data.token && data.user && data.sessionId === id && localStorage.getItem(sessionKey) === id) {
+    remember(data);
   }
 }
 
-function releaseSession(leavingPage = false) {
-  const token = tabSession.token;
-  tabSession.token = '';
-  tabSession.user = null;
-  if (!token) return;
-  let endpoint = '/auth/logout';
-  if (leavingPage) {
-    try {
-      sessionStorage.setItem(reloadKey, JSON.stringify({ token, expires: Date.now() + 15000 }));
-      endpoint = '/auth/pagehide';
-    } catch {
-      // Storage unavailable, so sign out normally.
-    }
+function releaseSession(explicit) {
+  const { token, sessionId } = tabSession;
+  Object.assign(tabSession, { token: '', user: null, sessionId: '' });
+  if (sessionId) forgetSession(sessionId);
+  if (!explicit) return clearIfCurrent(sessionId);
+  if (sessionId && localStorage.getItem(sessionKey) === sessionId) {
+    localStorage.setItem(sessionKey, 'logout:' + sessionId);
   }
-  fetch(API_BASE + endpoint, {
-    method: 'POST', headers: { Authorization: 'Bearer ' + token }, keepalive: true,
-  }).catch(() => {});
+  if (token) sendLogout(sessionId, token).catch(() => {}); // Retry when online or reopened.
 }
-window.addEventListener('pagehide', event => releaseSession(!event.persisted));
-window.addEventListener('pageshow', event => {
-  if (event.persisted) window.location.reload();
-});
 
 export function useAuth() {
   const [authToken, setAuthToken] = useState(() => tabSession.token);
@@ -68,67 +72,55 @@ export function useAuth() {
   const [apiError, setApiError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [currentUser, setCurrentUser] = useState(() => tabSession.user);
-  const refreshTimerRef = useRef(null);
 
   const isMc = currentUser?.role === 'MC';
 
   useEffect(() => {
-    if (!authToken) return;
-    const heartbeat = async () => {
+    if (!authToken) {
+      const retry = () => retryLogout().catch(() => {});
+      window.addEventListener('online', retry);
+      const timer = setInterval(retry, 30000);
+      return () => {
+        window.removeEventListener('online', retry);
+        clearInterval(timer);
+      };
+    }
+    const expire = () => window.dispatchEvent(new CustomEvent('dms-session-expired', { detail: authToken }));
+    const checkBrowser = () => {
+      const id = tabSession.sessionId;
+      if (id && localStorage.getItem(sessionKey) !== id) {
+        expire();
+        return false;
+      }
+      return true;
+    };
+    const check = async () => {
+      if (!checkBrowser()) return;
       try {
         const response = await fetch(API_BASE + '/auth/heartbeat', {
           method: 'POST', headers: { Authorization: 'Bearer ' + authToken },
         });
-        if (response.status === 401 && tabSession.token === authToken)
-          window.dispatchEvent(new CustomEvent('dms-session-expired', { detail: authToken }));
+        if (response.status === 401 && tabSession.token === authToken) expire();
       } catch {
-        // Retry when the network is available.
+        // A network failure is not evidence of a revoked session.
       }
     };
-    const interval = setInterval(heartbeat, 30000);
-    window.addEventListener('focus', heartbeat);
+    const interval = setInterval(check, 30000);
+    const events = ['focus', 'online', 'pageshow'];
+    events.forEach(name => window.addEventListener(name, check));
+    window.addEventListener('storage', checkBrowser);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('focus', heartbeat);
+      events.forEach(name => window.removeEventListener(name, check));
+      window.removeEventListener('storage', checkBrowser);
     };
-  }, [authToken]);
-
-  // Schedule auto-refresh 5 minutes before the token expires
-  useEffect(() => {
-    if (!authToken) return;
-    clearTimeout(refreshTimerRef.current);
-    const expiry = getTokenExpiry(authToken);
-    if (!expiry) return;
-    const msUntilExpiry = expiry - Date.now();
-    const refreshAt = msUntilExpiry - 5 * 60 * 1000; // 5 min before expiry
-    if (refreshAt <= 0) return; // already too close to expiry, skip
-    refreshTimerRef.current = setTimeout(async () => {
-      try {
-        const res = await fetch(`${API_BASE}/auth/refresh`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.token && tabSession.token === authToken) {
-            setAuthToken(data.token);
-            tabSession.token = data.token;
-          }
-        }
-      } catch {
-        // silent — user will see a 401 on next API call if this fails
-      }
-    }, refreshAt);
-    // eslint-disable-next-line consistent-return
-    return () => clearTimeout(refreshTimerRef.current);
   }, [authToken]);
 
   const finishSignIn = (data, onSuccess) => {
     const loggedUser = data.user;
     setAuthToken(data.token);
     setCurrentUser(loggedUser);
-    tabSession.token = data.token;
-    tabSession.user = loggedUser;
+    remember(data);
 
     const section = loggedUser.role === 'SECTION'
       ? parseSections(loggedUser.section).find((key) => Object.hasOwn(SECTION_LABELS, key))
@@ -187,15 +179,14 @@ export function useAuth() {
     }
   };
 
-  const logout = () => {
-    clearTimeout(refreshTimerRef.current);
+  const logout = (explicit = true) => {
     setAuthToken('');
     setCurrentUser(null);
     setUsername('');
     setLoginPassword('');
     setTotpCode('');
     setApiError('');
-    releaseSession();
+    releaseSession(explicit);
   };
 
   return {

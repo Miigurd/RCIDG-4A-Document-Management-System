@@ -3,15 +3,21 @@
  * Tests React components, user interactions, and UI behavior
  */
 
-import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from './App';
 import { reportLetterhead } from './hooks/useRecords';
-import { resumeOnReload, tabSession } from './hooks/useAuth';
+import { restoreSession, tabSession } from './hooks/useAuth';
 import UserManagement from './components/UserManagement';
+import { readSession } from './sessionMemory';
 
+jest.mock('./sessionMemory', () => ({
+  saveSession: jest.fn(), forgetSession: jest.fn(), readSession: jest.fn(),
+}));
+
+const mockLive = {};
 jest.mock('socket.io-client', () => ({
-  io: () => ({ on: jest.fn(), disconnect: jest.fn() }),
+  io: () => ({ on: (name, handler) => { mockLive[name] = handler; }, disconnect: jest.fn() }),
 }));
 
 function storeSession() {
@@ -26,6 +32,9 @@ global.fetch = (url, ...args) => (url === '/config/office' ? fetchOffice : fetch
 
 beforeEach(() => {
   sessionStorage.clear();
+  readSession.mockReset().mockResolvedValue('live-token');
+  localStorage.clear();
+  tabSession.sessionId = '';
   tabSession.token = '';
   tabSession.user = null;
   fetch.mockReset().mockResolvedValue({ ok: true, json: async () => ({}) });
@@ -55,34 +64,76 @@ describe('App Component - Initial Render', () => {
       .toEqual({ title: 'RCIDG 4A', address: expect.stringContaining('Calamba City') });
   });
 
-  test('closing the page releases the session and a reopened app requires sign-in', async () => {
+  test('leaving a page no longer releases the session, even when restored from cache', () => {
     storeSession();
     const token = tabSession.token;
-    const firstPage = render(<App />);
-    fireEvent(window, new Event('pagehide'));
-    expect(fetch).toHaveBeenCalledWith('/auth/pagehide', expect.objectContaining({
-      method: 'POST', keepalive: true, headers: { Authorization: 'Bearer ' + token },
-    }));
-    firstPage.unmount();
-    await resumeOnReload({ type: 'navigate' });
-    expect(sessionStorage.length).toBe(0);
     render(<App />);
-    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument();
-    expect(tabSession.user).toBeNull();
+    fireEvent(window, new Event('pagehide'));
+    fireEvent(window, new PageTransitionEvent('pagehide', { persisted: true }));
+    expect(tabSession.token).toBe(token);
+    expect(fetch.mock.calls.some(([url]) => ['/auth/pagehide', '/auth/logout'].includes(url))).toBe(false);
   });
 
-  test.each([true, false])('reload waits for server validation before restoring the account (accepted=%s)', async accepted => {
-    storeSession();
-    const { token, user } = tabSession;
-    fireEvent(window, new Event('pagehide'));
-    fetch.mockResolvedValueOnce({ ok: accepted, json: async () => ({ token: 'updated', user }) });
-    await resumeOnReload({ type: 'reload' });
-    expect(fetch).toHaveBeenCalledWith('/auth/resume', expect.objectContaining({
-      method: 'POST', headers: { Authorization: 'Bearer ' + token },
+  test('a fresh browser cannot resume even when the prior tab and stored data are restored', async () => {
+    localStorage.setItem('dms.session', 'browser-id');
+    sessionStorage.setItem('dms.reload', JSON.stringify({ token: 'old-token' }));
+    readSession.mockResolvedValueOnce(null);
+    await restoreSession();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledWith('/auth/release', expect.objectContaining({
+      headers: { 'X-DMS-Session': 'browser-id' },
     }));
-    expect(sessionStorage.length).toBe(0);
+    expect(localStorage.getItem('dms.session')).toBeNull();
+    expect(tabSession.token).toBe('');
+  });
+
+  test('an unavailable worker cannot restore access or revoke a live tab', async () => {
+    localStorage.setItem('dms.session', 'browser-id');
+    readSession.mockResolvedValueOnce(undefined);
+    await restoreSession();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(localStorage.getItem('dms.session')).toBe('browser-id');
+    expect(tabSession.token).toBe('');
+  });
+
+  test.each([true, false])('a live tab validates the browser session before showing records (accepted=%s)', async accepted => {
+    localStorage.setItem('dms.session', 'browser-id');
+    const user = { username: 'staff', role: 'SECTION' };
+    fetch.mockResolvedValueOnce({ ok: accepted, status: accepted ? 200 : 401,
+      json: async () => ({ token: 'updated', user, sessionId: 'browser-id' }) });
+    await restoreSession();
+    expect(fetch).toHaveBeenCalledWith('/auth/resume', expect.objectContaining({
+      method: 'POST', headers: { Authorization: 'Bearer live-token' },
+    }));
+    expect(localStorage.getItem('dms.session')).toBe(accepted ? 'browser-id' : null);
     expect(tabSession.token).toBe(accepted ? 'updated' : '');
     expect(tabSession.user).toEqual(accepted ? user : null);
+  });
+
+  test('temporary session check failures keep the browser session for another attempt', async () => {
+    localStorage.setItem('dms.session', 'browser-id');
+    fetch.mockResolvedValueOnce({ ok: false, status: 503 });
+    await expect(restoreSession()).rejects.toThrow();
+    expect(localStorage.getItem('dms.session')).toBe('browser-id');
+    storeSession();
+    const token = tabSession.token;
+    render(<App />);
+    fetch.mockRejectedValueOnce(new Error('offline'));
+    fireEvent(window, new Event('focus'));
+    expect(tabSession.token).toBe(token);
+    fetch.mockResolvedValueOnce({ ok: false, status: 401 });
+    fireEvent(window, new Event('online'));
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+  });
+
+  test('retries an offline logout instead of restoring the session', async () => {
+    localStorage.setItem('dms.session', 'logout:browser-id');
+    await restoreSession();
+    expect(fetch).toHaveBeenCalledWith('/auth/release', expect.objectContaining({
+      headers: { 'X-DMS-Session': 'browser-id' },
+    }));
+    expect(localStorage.getItem('dms.session')).toBeNull();
+    expect(tabSession.token).toBe('');
   });
 
   test('renders login screen when not authenticated', () => {
@@ -259,6 +310,23 @@ describe('Login Functionality', () => {
     render(<App />);
     const passwordInput = screen.getByLabelText(/^password$/i);
     expect(passwordInput.type).toBe('password');
+  });
+
+  test('a sign-in conflict never offers to replace an existing session', async () => {
+    render(<App />);
+    fetch.mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({
+      error: 'This account is already signed in.', conflict: 'previous-session',
+    }) });
+    await userEvent.type(screen.getByLabelText(/^username$/i), 'staff');
+    await userEvent.type(screen.getByLabelText(/^password$/i), 'password123');
+    await userEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(await screen.findByText(/already signed in/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /sign out the other session/i })).toBeNull();
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).not.toHaveProperty('replaceSession');
+    fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ challenge: 'verify' }) });
+    await userEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).not.toHaveProperty('replaceSession');
+    expect(await screen.findByLabelText('Authenticator Code')).toBeInTheDocument();
   });
 
   test('handles successful login', async () => {
@@ -470,6 +538,39 @@ test('editing sections drops legacy values that have no checkbox', async () => {
 });
 
 describe('Logout Functionality', () => {
+  test('a new login does not inherit the previous PDF signatories', async () => {
+    storeSession();
+    fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'QA' }) });
+    fetch.mockImplementation(async url => ({
+      ok: true, json: async () => url === '/auth/login/start'
+        ? { token: 'another-token', user: { username: 'second', role: 'SECTION', section: 'ADM' } }
+        : {},
+    }));
+    render(<App />);
+    const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Export PDF' }));
+    await open();
+    fireEvent.change(screen.getByLabelText('Admin PNCO'), { target: { value: 'First signer' } });
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Export PDF signatories' })).getByRole('button', { name: 'Cancel' }));
+    fireEvent(window, new CustomEvent('dms-session-expired', { detail: tabSession.token }));
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'second' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'demo-only' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }));
+    await open();
+    expect(screen.getByLabelText('Admin PNCO')).toHaveValue('');
+  });
+
+  test('signing out in another tab closes this tab without sending a second logout', async () => {
+    storeSession();
+    tabSession.sessionId = 'same-browser';
+    localStorage.setItem('dms.session', tabSession.sessionId);
+    render(<App />);
+    localStorage.setItem('dms.session', 'logout:same-browser');
+    fireEvent(window, new Event('storage'));
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeInTheDocument();
+    expect(tabSession.token).toBe('');
+    expect(fetch.mock.calls.some(([url]) => url === '/auth/logout')).toBe(false);
+  });
+
   test('keeps the session on cancel and logs out on confirmation', async () => {
     storeSession();
     const token = tabSession.token;
@@ -743,6 +844,348 @@ describe('Form Validation', () => {
     HTMLDialogElement.prototype.close = close;
   });
 
+  const sample = {
+    id: 32, version: 1, section: 'OPN', mcCtrlNo: 'MC-32', dateReceived: '2026-02-18',
+    subjectText: 'Memo', fromValue: 'OMD', receivedBy: 'NUP Aldrin', targetDate: '2026-02-19',
+    attachments: [{ name: 'agenda.pdf', url: '/file/agenda.pdf' }],
+  };
+
+  const withRecords = () => fetch.mockImplementation(async (url, options) => ({
+    ok: true, json: async () => url === '/records'
+      ? options.method === 'POST' ? sample : { records: [sample] } : {},
+  }));
+
+  test('date typing and calendar changes show MM/DD/YYYY immediately and submit ISO dates from outside the form', async () => {
+    withRecords();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
+    const received = form.getByLabelText('Date Received');
+    await userEvent.type(received, '12222026');
+    expect(received).toHaveValue('12/22/2026');
+    const target = form.getByLabelText('Target Date');
+    const calendar = target.parentElement.querySelector('input[type=date]');
+    fireEvent.change(calendar, { target: { value: '2026-12-25' } });
+    expect(target).toHaveFocus();
+    expect(target).toHaveValue('12/25/2026');
+    fireEvent.change(form.getByLabelText('Subject'), { target: { value: 'Test' } });
+    fireEvent.change(target, { target: { value: '02/30/2027' } });
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(target).toBeInvalid();
+    expect(form.getByRole('alert')).toHaveTextContent('MM/DD/YYYY');
+    fireEvent.change(target, { target: { value: '12/25/2026' } });
+    expect(fireEvent.keyDown(form.getByLabelText('Subject'), { key: 'Enter' })).toBe(false);
+    expect(fetch.mock.calls.some(([url]) => url.startsWith('/records/check-duplicate'))).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    await screen.findByText('Record Saved');
+    const posts = fetch.mock.calls.filter(([url, opts]) => url === '/records' && opts.method === 'POST');
+    expect(posts).toHaveLength(1);
+    expect(JSON.parse(posts[0][1].body)).toMatchObject({ dateReceived: '2026-12-22', targetDate: '2026-12-25' });
+  });
+
+  test('Escape and Ctrl+Enter work after focus moves out of the edit form', async () => {
+    withRecords();
+    render(<App />);
+    fireEvent.click(await screen.findByText('MC-32'));
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Edited' } });
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Enter', ctrlKey: true });
+    expect(fetch.mock.calls.some(([, opts]) => opts.method === 'PUT')).toBe(false);
+    fireEvent.click(screen.getByText('Keep Editing'));
+    fireEvent.keyDown(document.body, { code: 'NumpadEnter', ctrlKey: true });
+    await screen.findByText('Changes Saved');
+    expect(fetch.mock.calls.filter(([, opts]) => opts.method === 'PUT')).toHaveLength(1);
+  });
+
+  test('uses the selected assigned section and keeps it for the next record', async () => {
+    tabSession.user = { username: 'staff', role: 'SECTION', section: '["INVES","OPN"]' };
+    withRecords();
+    render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: 'Operation Section' }));
+    fireEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
+    expect(form.getByLabelText('Section')).toHaveValue('OPN');
+    expect(form.getByLabelText('Received By')).toHaveValue('NUP Aldrin');
+    for (const [label, value] of [['Date Received', sample.dateReceived], ['Target Date', sample.targetDate], ['Subject', 'Another']]) {
+      fireEvent.change(form.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(form.getByRole('button', { name: 'Save & Add Another' }));
+    await waitFor(() => expect(form.getByLabelText('Subject')).toHaveValue(''));
+    expect(form.getByLabelText('Section')).toHaveValue('OPN');
+    expect(fetch.mock.calls.some(([url]) => url.startsWith('/records/check-duplicate') && url.includes('section=OPN'))).toBe(true);
+    expect(JSON.parse(fetch.mock.calls.find(([url, opts]) => url === '/records' && opts.method === 'POST')[1].body).section).toBe('OPN');
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  test('checks uploaded filenames before adding files and prevents duplicates on undo', async () => {
+    withRecords();
+    render(<App />);
+    fireEvent.click(await screen.findByText('MC-32'));
+    const picker = screen.getByLabelText('Add New File');
+    const duplicate = new File(['copy'], 'Agenda.PDF');
+    const other = new File(['different'], 'second.pdf');
+    fireEvent.change(picker, { target: { files: [duplicate, other] } });
+    expect(screen.getByText(/Already selected or attached/)).toHaveTextContent('Agenda.PDF');
+    expect(screen.queryByLabelText('Remove new file Agenda.PDF')).toBeNull();
+    expect(screen.getByLabelText('Remove new file second.pdf')).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Remove agenda.pdf'));
+    fireEvent.drop(picker, { dataTransfer: { files: [duplicate] } });
+    fireEvent.click(screen.getByLabelText('Undo removal of agenda.pdf'));
+    expect(screen.getByText(/Remove the new copy/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Remove new file Agenda.PDF'));
+    fireEvent.click(screen.getByLabelText('Undo removal of agenda.pdf'));
+    expect(screen.getByLabelText('Remove agenda.pdf')).toBeInTheDocument();
+  });
+
+  test('drops files once and restores only draft text after a refresh', async () => {
+    const first = render(<App />);
+    const open = () => fireEvent.click(screen.getByRole('button', { name: /new record/i }));
+    open();
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Draft memo' } });
+    const file = new File(['draft'], 'draft.pdf');
+    fireEvent.drop(screen.getByLabelText('Add New File'), { dataTransfer: { files: [file, file] } });
+    expect(screen.getByText(/Already selected/)).toBeInTheDocument();
+    expect(screen.getAllByText('draft.pdf')).toHaveLength(1);
+    first.unmount();
+    render(<App />);
+    open();
+    fireEvent.click(screen.getByText('Resume Draft'));
+    expect(screen.getByLabelText('Subject')).toHaveValue('Draft memo');
+    expect(screen.getByText(/Please reattach/)).toBeInTheDocument();
+    expect(screen.queryByText('draft.pdf')).toBeNull();
+    fireEvent.keyDown(screen.getByLabelText('Subject'), { key: 'Escape' });
+    fireEvent.click(screen.getByText('Discard Changes'));
+    expect(sessionStorage.length).toBe(0);
+  });
+
+  test('reverts staged changes, warns about other editors and reloads only on confirmation', async () => {
+    withRecords();
+    render(<App />);
+    fireEvent.click(await screen.findByText('MC-32'));
+    const subject = screen.getByLabelText('Subject');
+    const change = () => fireEvent.change(subject, { target: { value: 'Mine' } });
+    change();
+    expect(subject).toHaveAttribute('data-modified', 'true');
+    fireEvent.click(screen.getByLabelText('Remove agenda.pdf'));
+    expect(screen.getByText('Attachments').parentElement).not.toHaveAttribute('data-modified');
+    fireEvent.click(screen.getByText('Revert Changes'));
+    expect(subject).toHaveValue('Memo');
+    expect(screen.queryByText('Removed on save')).toBeNull();
+    change();
+    act(() => {
+      mockLive.record_editors({ id: '32', names: ['test-mc', 'Lee'] });
+      mockLive.record_updated({ ...sample, version: 2, subjectText: 'New version', _actionBy: 'Lee' });
+    });
+    expect(screen.getByText('Also editing this record: Lee')).toBeInTheDocument();
+    expect(subject).toHaveValue('Mine');
+    fireEvent.click(screen.getByText('Load latest'));
+    fireEvent.click(screen.getByText('Discard and Reload'));
+    expect(subject).toHaveValue('New version');
+  });
+
+  test('deletes with one application confirmation', async () => {
+    withRecords();
+    render(<App />);
+    fireEvent.click(await screen.findByText('MC-32'));
+    fireEvent.click(screen.getByText('Delete'));
+    const dialog = screen.getByRole('alertdialog', { name: 'Delete this record?' });
+    fireEvent.click(within(dialog).getByText('Yes, Delete'));
+    await waitFor(() => expect(screen.queryByText('MC-32')).toBeNull());
+    expect(fetch.mock.calls.filter(([, opts]) => opts.method === 'DELETE')).toHaveLength(1);
+  });
+
+  test.each([true, false])('Viewer with existing authenticator %s sees only applicable actions', async enabled => {
+    storeSession();
+    tabSession.user.authenticatorEnabled = enabled;
+    render(<App />);
+    await screen.findByText('No records found');
+    expect(screen.queryByText(/add a new record using the form/i)).toBeNull();
+    const trigger = screen.queryByRole('button', { name: 'Authenticator' });
+    if (enabled) {
+      fireEvent.click(trigger);
+      expect(screen.getByRole('dialog', { name: 'Turn Off Authenticator' })).toBeInTheDocument();
+    } else {
+      expect(trigger).toBeNull();
+    }
+  });
+
+  test('viewer reads attachments only inside details and keeps expanded scroll position', async () => {
+    storeSession();
+    withRecords();
+    render(<App />);
+    fireEvent.click(screen.getByText('Operation Section'));
+    await screen.findByText('MC-32');
+    expect(screen.queryByText('agenda.pdf')).toBeNull();
+    fireEvent.click(screen.getByText('Clear View'));
+    const expanded = screen.getByRole('dialog', { name: 'Expanded table view' });
+    const grid = expanded.querySelector('.table__grid');
+    grid.scrollLeft = 301;
+    fireEvent.click(within(expanded).getByText('MC-32'));
+    const view = within(screen.getByRole('dialog', { name: 'View Record' }));
+    expect(view.getByText('agenda.pdf')).toBeInTheDocument();
+    expect(view.queryByRole('textbox')).toBeNull();
+    fireEvent.click(view.getByText('Close'));
+    expect(screen.getByRole('dialog', { name: 'Expanded table view' })).toBe(expanded);
+    expect(grid.scrollLeft).toBe(301);
+  });
+
+  test('keeps filters separate by account and clears search and filters together', () => {
+    const first = render(<App />);
+    const search = () => screen.getByPlaceholderText('Search records…');
+    fireEvent.change(search(), { target: { value: 'office' } });
+    fireEvent.change(screen.getByLabelText('Filter by section'), { target: { value: 'ADM' } });
+    first.unmount();
+    storeSession();
+    const second = render(<App />);
+    expect(search()).toHaveValue('');
+    second.unmount();
+    tabSession.user = { username: 'test-mc', role: 'MC' };
+    render(<App />);
+    expect(search()).toHaveValue('office');
+    fireEvent.click(screen.getByLabelText('Clear search'));
+    expect(search()).toHaveValue('');
+    fireEvent.click(screen.getByText('Clear All'));
+    expect(screen.getByLabelText('Filter by section')).toHaveValue('ALL');
+  });
+
+  test('MC sees dedicated account filters, activation groups and online status', async () => {
+    const users = [
+      { id: 1, username: 'Alpha', role: 'MC', isActive: true, online: true, lastLogin: '2026-04-22T09:00:00Z' },
+      { id: 2, username: 'Beta', role: 'SECTION', section: 'ADM', isActive: true, pending: true },
+    ];
+    fetch.mockImplementation(async url => ({ ok: true, json: async () => url === '/users' ? { users } : {} }));
+    render(<App />);
+    fireEvent.click(screen.getByText('User Management'));
+    expect(await screen.findByText('Online')).toBeInTheDocument();
+    expect(screen.getByText(/04\/22\/2026/)).toBeInTheDocument();
+    expect(screen.queryByText('Export CSV')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Filter users by section'), { target: { value: 'ADM' } });
+    expect(screen.queryByText('Alpha')).toBeNull();
+    expect(screen.getByText('Beta')).toBeInTheDocument();
+  });
+
+  test('reviews duplicate matches in the app and saves only after confirmation', async () => {
+    const match = { id: 4, mcCtrlNo: 'MC-4', subjectText: 'Memo', dateReceived: '2026-12-09' };
+    fetch.mockImplementation(async (url, options) => ({
+      ok: true,
+      json: async () => url.startsWith('/records/check-duplicate')
+        ? { hasDuplicates: true, matches: [match] }
+        : options.method === 'POST' ? { ...match, id: 5, mcCtrlNo: 'MC-5' } : {},
+    }));
+    const saves = () => fetch.mock.calls.filter(([url, opts]) => url === '/records' && opts.method === 'POST');
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
+    fireEvent.change(form.getByLabelText(/^date received$/i), { target: { value: '2026-12-15' } });
+    fireEvent.change(form.getByLabelText('Target Date'), { target: { value: '2026-12-22' } });
+    await userEvent.type(form.getByLabelText('Subject'), 'Memo');
+    await userEvent.upload(form.getByLabelText('Add New File'), new File(['a'], 'draft.pdf'));
+    const save = form.getByRole('button', { name: 'Save' });
+    await userEvent.click(save);
+    const warning = within(await screen.findByRole('alertdialog', { name: /possible duplicate/i }));
+    expect(warning.getByText('MC-4')).toBeInTheDocument();
+    expect(warning.getByText('12/09/2026')).toBeInTheDocument();
+    expect(warning.getByRole('button', { name: 'Keep Editing' })).toHaveFocus();
+    await userEvent.click(warning.getByRole('button', { name: 'Keep Editing' }));
+    expect(saves()).toHaveLength(0);
+    expect(form.getByText('draft.pdf')).toBeInTheDocument();
+    await userEvent.click(save);
+    await userEvent.click(await screen.findByRole('button', { name: 'Save Anyway' }));
+    await waitFor(() => expect(saves()).toHaveLength(1));
+    expect(saves()[0][1].body.get('file').name).toBe('draft.pdf');
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  test('saves a new record with multiple files and no typed subject', async () => {
+    render(<App />);
+    await userEvent.click(screen.getByRole('button', { name: /new record/i }));
+    const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
+    fireEvent.change(form.getByLabelText(/^date received$/i), { target: { value: '2026-02-18' } });
+    fireEvent.change(form.getByLabelText('Target Date'), { target: { value: '2026-02-19' } });
+    await userEvent.upload(form.getByLabelText('Add New File'), [
+      new File(['a'], 'memo.pdf'), new File(['b'], 'annex.docx'),
+    ]);
+    await userEvent.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith('/records',
+      expect.objectContaining({ method: 'POST', body: expect.any(FormData) })));
+    const [, options] = fetch.mock.calls.find(([url, opts]) => url === '/records' && opts.method === 'POST');
+    expect(options.body.getAll('file').map(file => file.name)).toEqual(['memo.pdf', 'annex.docx']);
+    expect(JSON.parse(options.body.get('record')).subjectText).toBe('');
+  });
+
+  test.each(['Add New Record', 'Edit Record'])('%s requires linked disposition fields and accepts clearing both groups', async title => {
+    const editing = title === 'Edit Record';
+    const record = {
+      id: 12, section: 'INVES', mcCtrlNo: 'MC-DEPENDENT', dateReceived: '2026-02-18',
+      subjectText: 'Memo', fromValue: 'IND', receivedBy: 'NUP Tala', targetDate: '2026-02-19',
+    };
+    fetch.mockImplementation(async url => ({
+      ok: true, json: async () => url === '/records' ? { records: [record] } : {},
+    }));
+    render(<App />);
+    await userEvent.click(await screen.findByRole('button', { name: editing ? /MC-DEPENDENT/ : /new record/i }));
+    const form = within(screen.getByRole('dialog', { name: title }));
+    const change = (label, value) => fireEvent.change(form.getByLabelText(label), { target: { value } });
+    if (!editing) {
+      change('Date Received', record.dateReceived);
+      change('Target Date', record.targetDate);
+      change('Subject', record.subjectText);
+    }
+    const save = form.getByRole('button', { name: editing ? 'Save Changes' : 'Save' });
+    const referral = form.getByLabelText('Referred to');
+    const sent = form.getByLabelText('Date Sent');
+    const action = form.getByLabelText('Action Taken');
+    const units = form.getByLabelText('Concerned Units');
+    const referralGroup = form.getByRole('group', { name: 'Referral' });
+    const actionGroup = form.getByRole('group', { name: 'Action' });
+    expect(referralGroup).toContainElement(referral);
+    expect(referralGroup).toContainElement(form.getByLabelText('Date Referred'));
+    for (const field of [action, units, sent]) expect(actionGroup).toContainElement(field);
+    expect(referral).not.toBeRequired();
+    expect(sent).not.toBeRequired();
+    change('Date Referred', '2026-02-19');
+    expect(referral).toBeRequired();
+    expect(referral).toHaveAttribute('data-needed', 'true');
+    expect(form.getByLabelText('Date Referred')).not.toHaveAttribute('data-needed');
+    expect(action).not.toBeRequired();
+    await userEvent.click(save);
+    expect(referral).toHaveFocus();
+    expect(referral).toBeInvalid();
+    change('Referred to', 'PCIDT - CAV');
+    change('Date Referred Mode', 'TEXT');
+    change('Date Referred', '   ');
+    await userEvent.click(save);
+    expect(form.getByLabelText('Date Referred')).toHaveFocus();
+    change('Date Referred', 'Today');
+    change('Action Taken', 'FILED');
+    expect(units).toBeRequired();
+    expect(sent).toBeRequired();
+    await userEvent.click(save);
+    expect(units).toBeInvalid();
+    expect(sent).toBeInvalid();
+    change('Concerned Units', 'IND');
+    change('Date Sent', '2026-02-19');
+    change('Action Taken', '');
+    await userEvent.click(save);
+    expect(action).toHaveFocus();
+    change('Action Taken', 'User Input');
+    change('Action Taken (Custom)', '  ');
+    await userEvent.click(save);
+    expect(form.getByLabelText('Action Taken (Custom)')).toHaveFocus();
+    change('Action Taken', '');
+    change('Concerned Units', '');
+    expect(action).toBeRequired();
+    change('Date Sent', '');
+    change('Referred to', '');
+    change('Date Referred', '');
+    for (const input of [action, sent, units, referral, form.getByLabelText('Date Referred')]) {
+      expect(input).not.toBeRequired();
+      expect(input).not.toBeInvalid();
+    }
+    expect(fetch.mock.calls.some(([url, opts]) => url.startsWith('/records') && ['POST', 'PUT'].includes(opts.method))).toBe(false);
+  });
+
   test('validates required fields in record form', async () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: /new record/i }));
@@ -800,26 +1243,57 @@ describe('Form Validation', () => {
     expect(screen.getByLabelText('Subject', { exact: true })).toHaveValue('Saved subject');
   });
 
-  test('shows the selected replacement and keeps the actions for the current attachment', async () => {
+  test('appends multiple files and allows undoing a saved file removal', async () => {
     const record = {
       id: 1, section: 'INVES', mcCtrlNo: 'MC-FILE-01', subjectText: 'Filed document',
-      subjectFileUrl: '/uploads/current.pdf',
+      subjectFileUrl: '/uploads/current.pdf', dateReceived: '2026-02-18',
+      fromValue: 'IND', receivedBy: 'NUP Tala', targetDate: '2026-02-19', version: 2,
     };
     fetch.mockImplementation(async (url) => ({
       ok: true, json: async () => url === '/records' ? { records: [record] } : {},
     }));
     render(<App />);
-    await userEvent.click(await screen.findByRole('button', { name: /MC-FILE-01/ }));
+    const row = await screen.findByRole('button', { name: /MC-FILE-01/ });
+    expect(row).toHaveTextContent('Filed document');
+    expect(row).not.toHaveTextContent('current.pdf');
+    expect(within(row).queryByRole('link')).toBeNull();
+    await userEvent.click(screen.getByTitle('Open a clear, expanded view of the table'));
+    const expanded = within(screen.getByRole('dialog', { name: 'Expanded table view' }));
+    expect(expanded.queryByText('current.pdf')).toBeNull();
+    await userEvent.click(expanded.getByRole('button', { name: /MC-FILE-01/ }));
 
-    const edit = within(screen.getByRole('dialog', { name: 'Edit Record' }));
-    expect(edit.getByText('No file chosen')).toBeInTheDocument();
-    expect(edit.getByRole('link', { name: 'View Uploaded File' })).toHaveAttribute('target', '_blank');
-    expect(edit.getByRole('button', { name: 'Remove File' })).toBeEnabled();
-    await userEvent.upload(edit.getByLabelText('Replace Uploaded Document (PDF/DOCX)'), new File(
-      ['fixture'], 'replacement.pdf', { type: 'application/pdf' },
-    ));
-    expect(edit.getByText('replacement.pdf')).toBeInTheDocument();
-    expect(edit.getByRole('link', { name: 'View Uploaded File' })).toBeInTheDocument();
+    const edit = within(await screen.findByRole('dialog', { name: /^Edit Record/ }));
+    const picker = edit.getByLabelText('Add New File');
+    expect(picker).toHaveAttribute('multiple');
+    const preview = { location: { replace: jest.fn() }, close: jest.fn() };
+    const open = jest.spyOn(window, 'open').mockReturnValue(preview);
+    const originalCreate = URL.createObjectURL;
+    URL.createObjectURL = jest.fn(() => 'blob:preview');
+    try {
+      fetch.mockResolvedValueOnce({ ok: true, blob: async () => new Blob(['pdf']) });
+      await userEvent.click(edit.getByRole('button', { name: 'current.pdf' }));
+      await waitFor(() => expect(preview.location.replace).toHaveBeenCalledWith('blob:preview'));
+      expect(fetch).toHaveBeenCalledWith('/records/1/file?file=%2Fuploads%2Fcurrent.pdf', {
+        headers: { Authorization: 'Bearer ' + tabSession.token }, cache: 'no-store',
+      });
+    } finally {
+      open.mockRestore();
+      URL.createObjectURL = originalCreate;
+    }
+    await userEvent.upload(picker, [new File(['a'], 'first.pdf'), new File(['b'], 'second.docx')]);
+    await userEvent.upload(picker, new File(['c'], 'third.pdf'));
+    expect(edit.getByText('first.pdf')).toBeInTheDocument();
+    expect(edit.getByText('second.docx')).toBeInTheDocument();
+    await userEvent.click(edit.getByRole('button', { name: 'Remove new file third.pdf' }));
+    expect(edit.queryByText('third.pdf')).toBeNull();
+    await userEvent.click(edit.getByRole('button', { name: 'Remove current.pdf' }));
+    await userEvent.click(edit.getByRole('button', { name: 'Undo removal of current.pdf' }));
+    expect(edit.getByRole('button', { name: 'current.pdf' })).toBeInTheDocument();
+    await userEvent.click(edit.getByRole('button', { name: 'Save Changes' }));
+    const [, options] = fetch.mock.calls.find(([url]) => url === '/records/1');
+    expect(options.method).toBe('PUT');
+    expect(options.body.getAll('file').map(file => file.name)).toEqual(['first.pdf', 'second.docx']);
+    expect(JSON.parse(options.body.get('record'))).toMatchObject({ version: 2, removeFiles: [] });
   });
 
   test('validates date format', async () => {

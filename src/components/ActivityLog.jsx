@@ -1,7 +1,8 @@
+import { displayTimestamp } from '../utils';
 import { getLogSection, getLogSectionCtrlNo, getLogDetails } from '../hooks/useActivityLog';
 
 export default function ActivityLog({
-  filteredActivityLogs,
+  loadingLogs, filteredActivityLogs,
   activityLogSearch, setActivityLogSearch,
   activityLogActionFilter, setActivityLogActionFilter,
   normalizeAuditAction,
@@ -28,13 +29,13 @@ export default function ActivityLog({
               {filteredActivityLogs.length === 0 ? (
                 <tr>
                   <td className="activity-log-table__empty" colSpan={6}>
-                    No activity logs found.
+                    {loadingLogs ? 'Loading activity…' : 'No activity logs found.'}
                   </td>
                 </tr>
               ) : (
                 filteredActivityLogs.map((log, index) => (
                   <tr key={`${log.id || log.performedAt || index}-${index}`}>
-                    <td>{log.performedAt ? new Date(log.performedAt).toLocaleString() : '-'}</td>
+                    <td>{log.performedAt ? displayTimestamp(log.performedAt) : '-'}</td>
                     <td>{getLogSection(log) || '-'}</td>
                     <td>{getLogSectionCtrlNo(log) || '-'}</td>
                     <td>

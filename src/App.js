@@ -1,7 +1,7 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import './App.css';
 
-import { API_BASE, SECTION_LABELS, MC_NAV_ITEMS, VIEWER_NAV_ITEMS, DEFAULT_FROM, RECEIVED_BY, parseSections } from './constants';
+import { API_BASE, SECTION_LABELS, MC_NAV_ITEMS, VIEWER_NAV_ITEMS, parseSections } from './constants';
 import { useToast } from './hooks/useToast';
 import { useAuth, tabSession } from './hooks/useAuth';
 import { useRecords } from './hooks/useRecords';
@@ -47,7 +47,7 @@ function App() {
   const [isSignatoriesModalOpen, setIsSignatoriesModalOpen] = useState(false);
   const [newRecordOpen, setNewRecordOpen] = useState(false);
   const [signInNotice, setSignInNotice] = useState('');
-  const sessionRestoredRef = useRef(false);
+
 
   // ── Hooks ──────────────────────────────────────────────────────────────────
   const { toasts, showToast, dismissToast } = useToast();
@@ -68,7 +68,7 @@ function App() {
   const isViewer = currentUser?.role === 'VIEWER';
 
   const {
-    records,
+    records, editors, newer, latest, conflict, setConflict, deleting, syncError,
     isSaving,
     isLoadingRecords,
     recordForm, setRecordForm, recordDefaults, resetRecordForm,
@@ -86,8 +86,7 @@ function App() {
     handleOpenEdit,
     handleUpdateRecord,
     handleDeleteRecord,
-    handleRemoveFile,
-    handleExportPdf,
+    exporting, handleExportPdf,
     handleExportCsv,
     handleExportExcel,
     refreshRecords,
@@ -109,7 +108,7 @@ function App() {
   } = useFilters({ records, currentUser, isMc, activeSection });
 
   const {
-    filteredActivityLogs,
+    filteredActivityLogs, loadingLogs,
     activityLogSearch, setActivityLogSearch,
     activityLogActionFilter, setActivityLogActionFilter,
     normalizeAuditAction,
@@ -125,21 +124,17 @@ function App() {
     return labels.length ? [...labels, 'Activity Log'] : [];
   }, [isMc, isViewer, currentUser]);
 
-  // Apply form defaults once when a SECTION user session is already present in this tab
-  useEffect(() => {
-    if (sessionRestoredRef.current) return;
-    sessionRestoredRef.current = true;
-    if (!currentUser || currentUser.role !== 'SECTION' || !currentUser.section) return;
-    const sec = parseSections(currentUser.section).find((key) => Object.hasOwn(SECTION_LABELS, key));
-    if (!sec) return;
-    setRecordForm((prev) => ({
-      ...prev,
-      section: sec,
-      fromValue: DEFAULT_FROM[sec] || prev.fromValue,
-      receivedBy: RECEIVED_BY[sec]?.[0] || '',
-    }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentUser]);
+  const accountKey = currentUser?.id + ':' + currentUser?.username;
+  const draftKey = 'dms.draft.' + accountKey;
+  const sectionKey = 'dms.section.' + accountKey;
+  const openNewRecord = () => {
+    const active = Object.keys(SECTION_LABELS).find(key => SECTION_LABELS[key] === activeSection);
+    let remembered;
+    try { remembered = localStorage.getItem(sectionKey); } catch {}
+    const selected = active || (isMc && [filterSection, remembered].find(key => Object.hasOwn(SECTION_LABELS, key)));
+    resetRecordForm(selected || 'INVES');
+    setNewRecordOpen(true);
+  };
 
   // ── Auth handlers ──────────────────────────────────────────────────────────
   const onSignedIn = (token, user, sectionDefaults) => {
@@ -156,8 +151,17 @@ function App() {
     }
   };
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = (explicit = true) => {
+    if (explicit) {
+      try { sessionStorage.removeItem(draftKey); } catch {}
+    }
+    logout(explicit);
+    setIsTableExpanded(false);
+    setIsSignatoriesModalOpen(false);
+    setNewRecordOpen(false);
+    resetRecordForm();
+    setEditModal({ open: false, recordId: null });
+    setEditBaseline(null);
     setView('login');
     setActiveSection('MC Master List');
   };
@@ -170,14 +174,12 @@ function App() {
   useEffect(() => {
     const expire = (event) => {
       if (event.detail === authToken && authToken) {
-        logout();
-        setView('login');
-        setActiveSection('MC Master List');
+        handleLogout(false);
       }
     };
     window.addEventListener('dms-session-expired', expire);
     return () => window.removeEventListener('dms-session-expired', expire);
-  }, [authToken, logout]);
+  });
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
@@ -207,7 +209,7 @@ function App() {
           setApiError={setApiError}
         />
       ) : (
-        <section className="dashboard" aria-label="Dashboard">
+        <section className="dashboard" aria-label="Dashboard" inert={newRecordOpen || editModal.open || isTableExpanded}>
           <Sidebar
             officeName={officeName}
             navItems={navItems}
@@ -216,7 +218,7 @@ function App() {
             isMc={isMc}
             currentUser={currentUser}
             authToken={authToken}
-            handleLogout={handleLogout}
+            handleLogout={() => handleLogout()}
             onPasswordChanged={handlePasswordChanged}
             onAuthenticatorChanged={(enabled) => {
               setSignInNotice(enabled
@@ -227,7 +229,8 @@ function App() {
           />
 
           <main className="content">
-            <Toolbar
+            <div className="dashboard-tools">
+            {activeSection !== 'User Management' && <Toolbar exporting={exporting}
               activeSection={activeSection}
               isMc={isMc}
               isViewer={isViewer}
@@ -252,13 +255,15 @@ function App() {
               handleExportExcel={office?.features?.excelExport === true ? handleExportExcel : undefined}
               refreshRecords={refreshRecords}
               isLoadingRecords={isLoadingRecords}
-              onNewRecord={() => setNewRecordOpen(true)}
+              onNewRecord={openNewRecord}
               activityLogSearch={activityLogSearch}
               setActivityLogSearch={setActivityLogSearch}
               activityLogActionFilter={activityLogActionFilter}
               setActivityLogActionFilter={setActivityLogActionFilter}
-            />
+            />}
+            {syncError && <div role="status" className="record-notice">{syncError}</div>}
 
+            </div>
             <div className="content__body">
               {activeSection === 'User Management' ? (
                 <UserManagement authToken={authToken}
@@ -271,7 +276,7 @@ function App() {
                   currentUser={currentUser}
                 />
               ) : activeSection === 'Activity Log' ? (
-                <ActivityLog
+                <ActivityLog loadingLogs={loadingLogs}
                   filteredActivityLogs={filteredActivityLogs}
                   activityLogSearch={activityLogSearch}
                   setActivityLogSearch={setActivityLogSearch}
@@ -282,12 +287,11 @@ function App() {
               ) : (
                 <>
                   <div className="tables">
-                    <RecordTable
+                    <RecordTable key={accountKey} accountKey={accountKey} isViewer={isViewer}
                       displayRecords={displayRecords}
                       activeSection={activeSection}
                       setIsTableExpanded={setIsTableExpanded}
                       handleOpenEdit={handleOpenEdit}
-                      authToken={authToken}
                       isLoadingRecords={isLoadingRecords}
                     />
                   </div>
@@ -298,8 +302,10 @@ function App() {
         </section>
       )}
 
-      {view === 'dashboard' && activeSection !== 'User Management' && activeSection !== 'Activity Log' && (
-        <RecordForm
+      {newRecordOpen && view === 'dashboard' && activeSection !== 'User Management' && activeSection !== 'Activity Log' && (
+        <RecordForm draftKey={draftKey} sectionKey={sectionKey}
+          assigned={parseSections(currentUser?.section)}
+          onResume={section => { if (!isMc) setActiveSection(SECTION_LABELS[section]); }}
           isOpen={newRecordOpen}
           onClose={() => setNewRecordOpen(false)}
           isMc={isMc}
@@ -311,23 +317,23 @@ function App() {
           setFormErrors={setFormErrors}
           formErrorMessage={formErrorMessage}
           handleFieldChange={handleFieldChange}
-          handleSaveRecord={(cb) => handleSaveRecord(cb)}
+          handleSaveRecord={handleSaveRecord}
           previewCtrlNumbers={previewCtrlNumbers}
           isSaving={isSaving}
         />
       )}
 
       {isTableExpanded && (
-        <ExpandedTableModal
+        <ExpandedTableModal hidden={editModal.open}
           displayRecords={displayRecords}
           activeSection={activeSection}
           setIsTableExpanded={setIsTableExpanded}
           handleOpenEdit={handleOpenEdit}
-          authToken={authToken}
         />
       )}
 
       <ExportSignatoriesModal
+        key={accountKey}
         isOpen={isSignatoriesModalOpen}
         onClose={() => setIsSignatoriesModalOpen(false)}
         onSubmit={(signatories) => {
@@ -336,7 +342,11 @@ function App() {
         }}
       />
 
-      <EditModal
+      <EditModal key={editModal.recordId}
+        editors={editors} newer={newer} latest={latest} conflict={conflict} setConflict={setConflict}
+        reload={() => { setConflict(false); if (newer) handleOpenEdit(newer); else refreshRecords(false); }}
+        deleting={deleting}
+        authToken={authToken}
         isMc={isMc}
         isViewer={isViewer}
         editModal={editModal}
@@ -352,9 +362,7 @@ function App() {
         handleEditFieldChange={handleEditFieldChange}
         handleUpdateRecord={handleUpdateRecord}
         handleDeleteRecord={handleDeleteRecord}
-        handleRemoveFile={handleRemoveFile}
         isSaving={isSaving}
-        authToken={authToken}
       />
 
       <ToastContainer toasts={toasts} dismissToast={dismissToast} />

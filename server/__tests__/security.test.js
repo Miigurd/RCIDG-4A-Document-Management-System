@@ -247,7 +247,7 @@ describe('Security Features', () => {
           from: 'Test',
           nature: 'Test',
           classification: 'Public',
-          actionTaken: 'Filed'
+          actionTaken: 'Filed', concernedUnits: 'IND', dateSent: '2026-02-18'
         });
 
       // Should either accept any string or reject with 400
@@ -264,7 +264,7 @@ describe('Security Features', () => {
           from: '<script>alert("xss")</script>',
           nature: 'Test',
           classification: 'Public',
-          actionTaken: 'Filed'
+          actionTaken: 'Filed', concernedUnits: 'IND', dateSent: '2026-02-18'
         });
 
       if (response.status === 201) {

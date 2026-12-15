@@ -1,5 +1,5 @@
 import { TABLE_COLUMNS } from '../constants';
-import { toDisplayDate, getRecordFileHref } from '../utils';
+import { toDisplayDate } from '../utils';
 import { useEffect, useRef, useState } from 'react';
 
 const DEFAULT_COL_WIDTHS = [
@@ -24,9 +24,9 @@ const MIN_COL_WIDTH = 60;
 
 const COL_WIDTHS_STORAGE_KEY = 'dms_record_table_col_widths_v1';
 
-function safeLoadStoredWidths() {
+function safeLoadStoredWidths(accountKey) {
   try {
-    const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+    const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY + ':' + accountKey);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
@@ -45,9 +45,9 @@ function safeLoadStoredWidths() {
   }
 }
 
-function persistWidths(widths) {
+function persistWidths(widths, accountKey) {
   try {
-    localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(widths));
+    localStorage.setItem(COL_WIDTHS_STORAGE_KEY + ':' + accountKey, JSON.stringify(widths));
   } catch {
     // ignore storage errors (private mode / quota)
   }
@@ -96,8 +96,8 @@ function SkeletonRow({ gridTemplateColumns, minWidth }) {
   );
 }
 
-export default function RecordTable({ displayRecords, activeSection, setIsTableExpanded, handleOpenEdit, authToken, isLoadingRecords }) {
-  const [colWidths, setColWidths] = useState(() => safeLoadStoredWidths() || DEFAULT_COL_WIDTHS);
+export default function RecordTable({ accountKey, isViewer, displayRecords, activeSection, setIsTableExpanded, handleOpenEdit, isLoadingRecords }) {
+  const [colWidths, setColWidths] = useState(() => safeLoadStoredWidths(accountKey) || DEFAULT_COL_WIDTHS);
   const resizeRef = useRef(null);
   const colWidthsRef = useRef(colWidths);
   const gridRef = useRef(null);
@@ -169,7 +169,7 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
 
       // Commit once to React state + persist (keeps drag smooth).
       const finalWidths = colWidthsRef.current;
-      persistWidths(finalWidths);
+      persistWidths(finalWidths, accountKey);
       setColWidths(finalWidths);
     };
 
@@ -179,7 +179,7 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
       window.removeEventListener('mousemove', handleMove);
       window.removeEventListener('mouseup', handleUp);
     };
-  }, []);
+  }, [accountKey]);
 
   return (
     <section className="table">
@@ -207,7 +207,7 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
           {TABLE_COLUMNS.map((col, i) => (
             <div
               key={col}
-              className={`table__cell table__cell--head${col === 'Status' ? ' table__cell--sticky-right' : ''}`}
+              className="table__cell table__cell--head"
             >
               {col}
               <div
@@ -226,7 +226,6 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
           <RecordRow
             key={row.id || row.mcCtrlNo}
             row={row}
-            authToken={authToken}
             onEdit={handleOpenEdit}
           />
         ))}
@@ -245,7 +244,9 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
           <div className="table__empty">
             <div className="table__empty-icon">📂</div>
             <div className="table__empty-title">No records found</div>
-            <div className="table__empty-sub">Try adjusting your filters or add a new record using the form.</div>
+            <div className="table__empty-sub">
+              {isViewer ? 'Try adjusting your filters or selecting another section.' : 'Try adjusting your filters or add a new record using the form.'}
+            </div>
           </div>
         )}
       </div>
@@ -255,7 +256,6 @@ export default function RecordTable({ displayRecords, activeSection, setIsTableE
 
 export function RecordRow({
   row,
-  authToken,
   onEdit,
   expanded = false,
 }) {
@@ -273,25 +273,13 @@ export function RecordRow({
       onClick={() => onEdit(row)}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => { if (e.key === 'Enter') onEdit(row); }}
+      onKeyDown={(e) => { if (e.target === e.currentTarget && e.key === 'Enter') onEdit(row); }}
     >
       <div className="table__cell">{row.mcCtrlNo}</div>
       <div className="table__cell">{row.sectionCtrlNo}</div>
       <div className="table__cell">{row.section}</div>
       <div className="table__cell">{toDisplayDate(row.dateReceived)}</div>
-      <div className="table__cell">
-        {row.subjectFileUrl ? (
-          <a
-            className="table__link"
-            href={getRecordFileHref(row.id, row.subjectFileUrl, authToken)}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {row.subjectText || 'View File'}
-          </a>
-        ) : row.subjectText}
-      </div>
+      <div className="table__cell">{row.subjectText || '—'}</div>
       <div className="table__cell">{row.fromValue}</div>
       <div className="table__cell">{toDisplayDate(row.targetDate) || row.targetDate}</div>
       <div className="table__cell">{row.receivedBy}</div>
@@ -301,7 +289,7 @@ export function RecordRow({
       <div className="table__cell">{row.remarksText || row.remarks || ''}</div>
       <div className="table__cell">{row.concernedUnits}</div>
       <div className="table__cell">{toDisplayDate(row.dateSent)}</div>
-      <div className={`table__cell${!expanded ? ' table__cell--sticky-right' : ''}`}><StatusBadge status={row.status} /></div>
+      <div className="table__cell"><StatusBadge status={row.status} /></div>
     </div>
   );
 }

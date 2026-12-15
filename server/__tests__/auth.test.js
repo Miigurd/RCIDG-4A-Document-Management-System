@@ -57,17 +57,13 @@ describe('Authentication API', () => {
     expect(conflict.body.error).toMatch(/already signed in/);
     await request(app).post('/auth/heartbeat').set('Authorization', 'Bearer ' + token).expect(200);
     const post = (action, value) => request(app).post('/auth/' + action).set('Authorization', 'Bearer ' + value);
-    await post('pagehide', token).expect(200);
-    await request(app).get('/auth/verify').set('Authorization', 'Bearer ' + token).expect(401);
     const resumed = await post('resume', token).expect(200);
     expect(resumed.body.user.username).toBe(username);
-    await post('resume', token).expect(401);
+    expect(resumed.body.token).toBe(token);
+    await post('heartbeat', token).expect(200);
     await start('password').expect(409);
-    const fastReload = await post('resume', resumed.body.token).expect(200);
-    await post('pagehide', resumed.body.token).expect(401);
-    await post('heartbeat', fastReload.body.token).expect(200);
-    await post('logout', fastReload.body.token).expect(200);
-    await post('resume', fastReload.body.token).expect(401);
+    await post('logout', token).expect(200);
+    await post('resume', token).expect(401);
 
     const expired = await start('password').expect(200);
     await db.securityTransaction(q => q('UPDATE login_challenges SET expires=? WHERE user_id=?', [new Date(0).toISOString(), user.id]));
@@ -79,7 +75,7 @@ describe('Authentication API', () => {
   });
 
   describe('POST /auth/login', () => {
-    test('password-only sessions have one winner and an abandoned session expires', async () => {
+    test('idle tabs reserve the account and the last disconnect allows immediate sign-in elsewhere', async () => {
       const { db } = require('../lib/db');
       const username = 'NUP San Pedro';
       const user = await db.getUserByUsername(username);
@@ -92,14 +88,79 @@ describe('Authentication API', () => {
       jest.isolateModules(() => {
         expect(require('../lib/accountSecurity').sessionActive(row)).toBe(false);
       });
-      await request(app).post('/auth/pagehide').set('Authorization', 'Bearer ' + first).expect(200);
-      const reopened = await start().expect(200);
-      await request(app).post('/auth/resume').set('Authorization', 'Bearer ' + first).expect(401);
       await db.securityTransaction(q => q('UPDATE users SET active_until=0 WHERE id=?', [user.id]));
-      await request(app).post('/auth/resume').set('Authorization', 'Bearer ' + reopened.body.token).expect(401);
-      const replacement = await start().expect(200);
-      await request(app).post('/auth/logout').set('Authorization', 'Bearer ' + first).expect(401);
-      await request(app).get('/auth/verify').set('Authorization', 'Bearer ' + replacement.body.token).expect(200);
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 7 * 86400000);
+      try {
+        await request(app).post('/auth/heartbeat').set('Authorization', 'Bearer ' + first).expect(200);
+        await request(app).get('/auth/verify').set('Authorization', 'Bearer ' + first).expect(200);
+      } finally {
+        clock.mockRestore();
+      }
+      const { io } = require('socket.io-client');
+      const security = require('../lib/accountSecurity');
+      const connections = jest.spyOn(security, 'trackConnection');
+      const time = jest.spyOn(performance, 'now').mockReturnValue(performance.now());
+      const minute = 60000;
+      const advance = minutes => time.mockReturnValue(performance.now() + minutes * minute);
+      const clients = [];
+      async function openTab() {
+        const client = io('http://127.0.0.1:' + server.address().port, {
+          auth: { token: first }, transports: ['websocket'], forceNew: true, reconnection: false,
+        });
+        clients.push(client);
+        await new Promise((resolve, reject) => client.once('connect', resolve).once('connect_error', reject));
+        const socket = connections.mock.calls.at(-1)[0];
+        return () => new Promise(resolve => {
+          socket.once('disconnect', resolve);
+          client.disconnect();
+        });
+      }
+      try {
+        const closeFirst = await openTab();
+        const closeSecond = await openTab();
+        await closeFirst();
+        advance(1440);
+        await start().expect(409);
+        await closeSecond();
+        const closeReconnected = await openTab();
+        await start().expect(409);
+        await closeReconnected();
+        await request(app).post('/auth/login/start').send({ username, password: 'wrong' }).expect(401);
+        await request(app).post('/auth/heartbeat').set('Authorization', 'Bearer ' + first).expect(200);
+        const replacement = await start().expect(200);
+        await start().expect(409);
+        await request(app).post('/auth/logout').set('Authorization', 'Bearer ' + first).expect(401);
+        await request(app).get('/auth/verify').set('Authorization', 'Bearer ' + replacement.body.token).expect(200);
+        advance(1);
+        await start().expect(200); // The replacement never opened its first socket.
+        await request(app).get('/auth/verify').set('Authorization', 'Bearer ' + replacement.body.token).expect(401);
+      } finally {
+        clients.forEach(client => client.disconnect());
+        connections.mockRestore();
+        time.mockRestore();
+      }
+    });
+    test('only a live credential resumes access and a cold start can only release its own prior session', async () => {
+      const agent = request.agent(server);
+      const login = await agent.post('/auth/login/start').send({ username: 'NUP Tala - INVES', password: 'password' }).expect(200);
+      const { sessionId, token } = login.body;
+      expect(login.headers['set-cookie']).toBeUndefined();
+      expect(sessionId).toBeTruthy();
+      await agent.post('/auth/resume').expect(401);
+      await request(server).post('/auth/resume').set('X-DMS-Session', sessionId).expect(401);
+      await agent.get('/records').expect(401);
+      await agent.post('/auth/resume').set('X-DMS-Session', sessionId).expect(401);
+      await agent.get('/records/99999/file').set('X-DMS-Session', sessionId).expect(401);
+      const resume = await agent.post('/auth/resume').set('Authorization', 'Bearer ' + token).expect(200);
+      expect(resume.body.sessionId).toBe(sessionId);
+      expect(resume.body.token).toBe(token);
+      await agent.get('/records/99999/file').set('Authorization', 'Bearer ' + token).expect(404);
+      await agent.post('/auth/release').set('X-DMS-Session', sessionId).expect(200);
+      await agent.post('/auth/resume').set('X-DMS-Session', sessionId).expect(401);
+      await agent.get('/auth/verify').set('Authorization', 'Bearer ' + token).expect(401);
+      const next = await agent.post('/auth/login/start').send({ username: 'NUP Tala - INVES', password: 'password' }).expect(200);
+      await agent.post('/auth/release').set('X-DMS-Session', sessionId).expect(200);
+      await agent.get('/auth/verify').set('Authorization', 'Bearer ' + next.body.token).expect(200);
     });
     test('should reject login with missing credentials', async () => {
       const response = await request(app)

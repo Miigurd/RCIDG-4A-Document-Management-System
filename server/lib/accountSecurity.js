@@ -7,13 +7,31 @@ const { db, isSqlite } = require('./db');
 const digest = (value) => crypto.createHash('sha256').update(value).digest('hex');
 const secret = () => crypto.randomBytes(24).toString('base64url');
 const serverInstance = crypto.randomUUID();
-const leaseMs = 120000;
 function sessionActive(user) {
   return user?.active_session?.startsWith(serverInstance + '.') &&
-    user.active_version === user.session_version && Number(user.active_until) > new Date().getTime();
+    user.active_version === user.session_version;
 }
+// Protect concurrent login requests while the first socket is being opened.
+// Once connected, only live sockets reserve the account.
+const initialConnectMs = 5000;
+const presence = new Map();
+
+function trackConnection(socket) {
+  const entry = presence.get(socket.user.id);
+  if (entry?.sid !== socket.user.sid) return;
+  entry.connectUntil = 0;
+  entry.connections++;
+  socket.once('disconnect', () => {
+    entry.connections--;
+  });
+}
+
 function requireAvailable(user) {
-  if (sessionActive(user)) fail('This account is already signed in. Sign out on the other device first.', 409);
+  if (!sessionActive(user)) return;
+  const entry = presence.get(user.id);
+  if (entry?.sid === user.active_session && !entry.connections &&
+      performance.now() >= entry.connectUntil) return;
+  fail('This account is already signed in.', 409);
 }
 const fail = (message, status = 400) => {
   throw Object.assign(new Error(message), { status });
@@ -132,21 +150,29 @@ async function verifyLoginChallenge(q, { username, challenge }) {
   return user;
 }
 
-function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToken, disconnect }) {
-  function beginSession(q, user) {
+// Safe to keep across a reboot: this value can only revoke the exact session
+// that created it. It cannot authenticate requests or replace another login.
+function logoutId(id, sid) {
+  return id + '.' + digest('logout:' + sid);
+}
+
+function install({ validAccountSection, app, auth, mc, limiter, sign, disconnect }) {
+  async function beginSession(q, user) {
     requireAvailable(user);
-    return issueSession(q, user);
-  }
-  async function issueSession(q, user) {
+    if (sessionActive(user)) await audit(q, user.username, user.username, 'Replaced disconnected session');
     const sid = serverInstance + '.' + secret();
-    await q('UPDATE users SET active_session=?,active_until=?,active_version=session_version WHERE id=?',
-      [sid, new Date().getTime() + leaseMs, user.id]);
-    return { token: sign({ ...user, sid }), user: summary(user) };
+    await q('UPDATE users SET active_session=?,active_until=NULL,active_version=session_version,last_login=? WHERE id=?',
+      [sid, new Date().toISOString(), user.id]);
+    return { token: sign({ ...user, sid }), sessionId: logoutId(user.id, sid), user: summary(user), sid };
   }
   const route = (fn) => async (req, res, next) => {
     try {
       req.body ||= {};
       const result = await db.securityTransaction((q) => fn(q, req));
+      if (result.sid) {
+        presence.set(result.user.id, { sid: result.sid, connections: 0, connectUntil: performance.now() + initialConnectMs });
+        delete result.sid;
+      }
       if (result.disconnect) disconnect(result.disconnect);
       delete result.disconnect;
       res
@@ -230,8 +256,8 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
     limiter,
     route(async (q, req) => {
       const user = await verifyPassword(q, req.body);
-      requireAvailable(user);
       if (user.role === 'VIEWER' || !user.totp_secret) return beginSession(q, user);
+      requireAvailable(user);
       const challenge = secret();
       const expires = new Date(Date.now() + 5 * 60000).toISOString();
       await q(
@@ -255,43 +281,31 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
       return beginSession(q, u);
     }),
   );
+  // A cold browser can release its previous login without restoring access.
+  app.post('/auth/release', route(async (q, req) => {
+    const id = req.get('X-DMS-Session') || '';
+    const match = /^(\d{1,10})\.[a-f0-9]{64}$/.exec(id);
+    if (!match) fail('Invalid release request.', 401);
+    const user = await lockedUser(q, 'id', Number(match[1]));
+    if (sessionActive(user) && logoutId(user.id, user.active_session) === id) {
+      await q('UPDATE users SET active_session=NULL,active_until=NULL WHERE id=? AND active_session=?',
+        [user.id, user.active_session]);
+    }
+    return { ok: true };
+  }));
   app.post('/auth/logout', auth, route(async (q, req) => {
     await q('UPDATE users SET active_session=NULL,active_until=NULL WHERE id=? AND active_session=?',
       [req.user.id, req.user.sid]);
     return { ok: true };
   }));
-  // Release the login slot immediately. Only a reload can exchange the retired
-  // session, and only until another sign-in overwrites it.
-  app.post('/auth/pagehide', auth, route(async (q, req) => {
-    await q('UPDATE users SET active_session=?, active_until=? WHERE id=? AND active_session=? AND active_until>?',
-      ['closed.' + req.user.sid, Date.now() + 15000, req.user.id, req.user.sid, Date.now()]);
-    return { ok: true };
+  // Resuming from another tab shares the same session. Never rotate the
+  // session ID on reload or require timers to keep an idle account signed in.
+  app.post('/auth/resume', auth, route(async (q, req) => {
+    const user = await current(q, req);
+    return { token: sign({ ...user, sid: user.active_session }), sessionId: logoutId(user.id, user.active_session), user: summary(user) };
   }));
-  app.post('/auth/resume', route(async (q, req) => {
-    let claims;
-    try {
-      claims = verifyToken(req.get('Authorization')?.replace(/^Bearer /, ''));
-    } catch {
-      fail('Sign in again.', 401);
-    }
-    const user = await lockedUser(q, 'id', claims.id);
-    // The reload may arrive before pagehide. Rotating the ID makes a late
-    // pagehide harmless and prevents a second exchange of the same token.
-    if (!canSignIn(user) || !claims.sid ||
-        (user.active_session !== claims.sid && user.active_session !== 'closed.' + claims.sid) ||
-        !sessionActive({ ...user, active_session: claims.sid }) ||
-        user.session_version !== claims.session_version || user.role !== claims.role ||
-        user.username !== claims.username || user.section !== claims.section)
-      fail('Sign in again.', 401);
-    return issueSession(q, user);
-  }));
-  app.post('/auth/heartbeat', auth, route(async (q, req) => {
-    const now = new Date().getTime();
-    const rows = await q('UPDATE users SET active_until=? WHERE id=? AND active_session=? AND active_version=session_version AND active_until>? RETURNING id',
-      [now + leaseMs, req.user.id, req.user.sid, now]);
-    if (!rows.length) fail('Session expired.', 401);
-    return { ok: true };
-  }));
+  app.post('/auth/heartbeat', auth, (_req, res) => res.json({ ok: true }));
+
   async function savePassword(q, u, newPassword, action) {
     await q('UPDATE users SET password=?,session_version=session_version+1 WHERE id=?', [
       await password(newPassword),
@@ -420,4 +434,4 @@ function install({ validAccountSection, app, auth, mc, limiter, sign, verifyToke
     }),
   );
 }
-module.exports = { install, issue, reactivate, audit, active, enabled, canSignIn, sessionActive, lockedUser, summary };
+module.exports = { install, issue, reactivate, audit, active, enabled, canSignIn, sessionActive, lockedUser, summary, trackConnection };

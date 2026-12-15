@@ -1,10 +1,15 @@
+import { useRecordShortcuts } from '../hooks/useRecordShortcuts';
+import { isCalendarDate } from '../utils';
+import DateField from './DateField';
+import DispositionFields from './DispositionFields';
+import RecordAttachments from './RecordAttachments';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SECTIONS, SECTION_LABELS, RECEIVED_BY, REFERRAL_OPTIONS, DEFAULT_FROM, getFromOptions } from '../constants';
+import { SECTIONS, SECTION_LABELS, RECEIVED_BY, DEFAULT_FROM, getFromOptions } from '../constants';
 import { useFirstInvalidField } from '../hooks/useFirstInvalidField';
-import DiscardRecordDialog from './DiscardRecordDialog';
+import RecordConfirmDialog from './RecordConfirmDialog';
 
 export default function RecordForm({
-  isOpen,
+  isOpen, draftKey, sectionKey, assigned, onResume,
   onClose,
   isMc,
   recordForm, setRecordForm,
@@ -30,6 +35,7 @@ export default function RecordForm({
   const fromOpts = getFromOptions(recordForm.section);
 
   const heading = useRef(null);
+  const [duplicates, setDuplicates] = useState(null);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const form = useFirstInvalidField(isOpen, formErrors, formErrorMessage);
 
@@ -40,9 +46,47 @@ export default function RecordForm({
     return () => trigger?.focus({ preventScroll: true });
   }, [isOpen]);
 
-  if (!isOpen) return null;
+  const [draft, setDraft] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(draftKey));
+      return saved && SECTIONS.includes(saved.section) && (isMc || assigned.includes(saved.section)) ? saved : null;
+    } catch { return null; }
+  });
+  const [notice, setNotice] = useState('');
+  const dirty = Object.keys(recordDefaults).some(field =>
+    field === 'newFiles' ? recordForm.newFiles.length > 0 : recordForm[field] !== recordDefaults[field]);
+  const clearDraft = () => {
+    try { sessionStorage.removeItem(draftKey); } catch {}
+    setNotice('');
+  };
+  useEffect(() => {
+    if (!isOpen || draft) return;
+    try {
+      if (!dirty) sessionStorage.removeItem(draftKey);
+      else {
+        const { newFiles, mcCtrlNo, sectionCtrlNo, ...fields } = recordForm;
+        sessionStorage.setItem(draftKey, JSON.stringify({ ...fields, reattach: newFiles.length }));
+      }
+    } catch { setNotice('Draft storage unavailable. Keep this tab open until you save.'); }
+  }, [recordForm, draft, draftKey, dirty, isOpen]);
+
+  const save = async (another, duplicateConfirmed = false) => {
+    if (isSaving || draft || confirmDiscard) return;
+    const matches = await handleSaveRecord(() => {
+      clearDraft();
+      try { localStorage.setItem(sectionKey, recordForm.section); } catch {}
+      if (!another) return onClose();
+      if (form.current) {
+        form.current.scrollTop = 0;
+        form.current.querySelector('.date-field input[type=text]')?.focus();
+      }
+    }, { duplicateConfirmed });
+    if (matches) setDuplicates({ matches, another });
+  };
+
 
   const discardForm = () => {
+    clearDraft();
     setConfirmDiscard(false);
     resetRecordForm();
     onClose();
@@ -50,10 +94,12 @@ export default function RecordForm({
 
   const closeForm = () => {
     if (isSaving) return;
-    const hasChanges = Object.keys(recordDefaults).some(field => recordForm[field] !== recordDefaults[field]);
-    if (hasChanges) setConfirmDiscard(true);
+    if (dirty) setConfirmDiscard(true);
     else discardForm();
   };
+
+  useRecordShortcuts(isOpen && !isSaving && !duplicates && !draft && !confirmDiscard, closeForm, () => save(false));
+  if (!isOpen) return null;
 
   return (
     <div className="modal" onClick={(event) => {
@@ -66,12 +112,15 @@ export default function RecordForm({
         aria-modal="true"
         aria-labelledby="new-record-title"
         noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!isSaving) handleSaveRecord(onClose);
+        onKeyDown={event => {
+          // Prevent implicit submission from text fields. Keep native button and picker behavior.
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing &&
+              event.target.matches('input[type="text"], input:not([type])')) event.preventDefault();
         }}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') closeForm();
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (isSaving || duplicates) return;
+          save(false);
         }}
       >
         <div className="record-modal__header">
@@ -80,6 +129,8 @@ export default function RecordForm({
             ×
           </button>
         </div>
+        {notice && <div className="record-notice" role="status">{notice}</div>}
+        <small>* Required · Enter a subject or attach a file · Ctrl+Enter to save · Esc to cancel</small>
         {formErrorMessage && <div className="form-panel__error modal__error" role="alert">{formErrorMessage}</div>}
 
         {/* ── Group 1: Document Info ───────────────────── */}
@@ -87,9 +138,9 @@ export default function RecordForm({
           <div className="form-section__title">Document Info</div>
           <div className="modal__grid">
             <label>
-              Section
+              <span className="required-label">Section</span>
               <select
-                value={recordForm.section}
+                aria-required="true" value={recordForm.section}
                 disabled={!isMc}
                 className={getFieldClass('section')}
                 title="The operational section this document belongs to"
@@ -103,7 +154,8 @@ export default function RecordForm({
                     fromCustom: '',
                     concernedUnits: '',
                     concernedUnitsCustom: '',
-                    receivedBy: RECEIVED_BY[next]?.[0] || '',
+                    receivedBy: RECEIVED_BY[next]?.[0] || 'User Input',
+                    receivedByCustom: '',
                   }));
                   setFormErrors((prev) => {
                     const { section: _s, fromValue: _f, concernedUnits: _c, receivedBy: _r, ...rest } = prev;
@@ -123,15 +175,15 @@ export default function RecordForm({
             </label>
 
             <label>
-              Date Received
-              <input
+              <span className="required-label">Date Received</span>
+              <DateField
                 type="date"
-                value={recordForm.dateReceived}
+                aria-required="true" value={recordForm.dateReceived}
                 className={getFieldClass('dateReceived')}
                 onChange={(e) => {
                   const v = e.target.value;
                   handleFieldChange('dateReceived', v);
-                  if (!v) { setRecordForm((prev) => ({ ...prev, mcCtrlNo: '', sectionCtrlNo: '' })); return; }
+                  if (!isCalendarDate(v)) { setRecordForm((prev) => ({ ...prev, mcCtrlNo: '', sectionCtrlNo: '' })); return; }
                   previewCtrlNumbers(v, recordForm.section);
                 }}
               />
@@ -146,11 +198,11 @@ export default function RecordForm({
               <input type="text" value={recordForm.sectionCtrlNo} readOnly className={getFieldClass('sectionCtrlNo')} />
             </label>
 
-            <label>
-              Subject
+            <label className="modal__span">
+              <span className="required-label">Subject</span>
               <input
                 type="text"
-                value={recordForm.subjectText}
+                aria-required={!recordForm.newFiles.length} value={recordForm.subjectText}
                 className={getFieldClass('subjectText')}
                 title="Brief description of the document (max 500 characters)"
                 aria-label="Subject"
@@ -159,23 +211,7 @@ export default function RecordForm({
               />
             </label>
 
-            <label>
-              Upload Document (PDF/DOCX)
-              <input
-                type="file"
-                accept=".pdf,.docx"
-                onChange={(e) => {
-                  const file = e.target.files?.[0] || null;
-                  const ext = file ? file.name.toLowerCase().slice(file.name.lastIndexOf('.')) : '';
-                  if (file && !['.pdf', '.docx'].includes(ext)) {
-                    setFormErrors((prev) => ({ ...prev, subjectText: 'Only PDF and DOCX files are allowed.' }));
-                    return;
-                  }
-                  setRecordForm((prev) => ({ ...prev, subjectFile: file }));
-                  handleFieldChange('subjectText', recordForm.subjectText);
-                }}
-              />
-            </label>
+            <RecordAttachments record={recordForm} onChange={handleFieldChange} disabled={isSaving} />
           </div>
         </div>
 
@@ -184,9 +220,9 @@ export default function RecordForm({
           <div className="form-section__title">Routing</div>
           <div className="modal__grid">
             <label>
-              From
+              <span className="required-label">From</span>
               <select
-                value={recordForm.fromValue}
+                aria-required="true" value={recordForm.fromValue}
                 className={getFieldClass('fromValue')}
                 onChange={(e) => handleFieldChange('fromValue', e.target.value)}
               >
@@ -196,11 +232,11 @@ export default function RecordForm({
 
             {recordForm.fromValue === 'User Input' && (
               <label>
-                From (Custom)
+                <span className="required-label">From (Custom)</span>
                 <input
                   type="text"
                   placeholder="Enter custom from"
-                  value={recordForm.fromCustom}
+                  aria-required="true" value={recordForm.fromCustom}
                   className={getFieldClass('fromCustom')}
                   onChange={(e) => handleFieldChange('fromCustom', e.target.value)}
                 />
@@ -221,11 +257,11 @@ export default function RecordForm({
             </label>
 
             <label>
-              Target Date
-              <input
+              <span className="required-label">Target Date</span>
+              <DateField
                 type={recordForm.targetDateMode === 'DATE' ? 'date' : 'text'}
                 placeholder={recordForm.targetDateMode === 'DATE' ? '' : 'Enter target date'}
-                value={recordForm.targetDate}
+                aria-required="true" value={recordForm.targetDate}
                 className={getFieldClass('targetDate')}
                 title="Deadline for action or disposition of this document"
                 aria-label="Target Date"
@@ -234,9 +270,9 @@ export default function RecordForm({
             </label>
 
             <label>
-              Received By
+              <span className="required-label">Received By</span>
               <select
-                value={recordForm.receivedBy}
+                aria-required="true" value={recordForm.receivedBy}
                 className={getFieldClass('receivedBy')}
                 onChange={(e) => handleFieldChange('receivedBy', e.target.value)}
               >
@@ -249,11 +285,11 @@ export default function RecordForm({
 
             {recordForm.receivedBy === 'User Input' && (
               <label>
-                Received By (Custom)
+                <span className="required-label">Received By (Custom)</span>
                 <input
                   type="text"
                   placeholder="Enter name"
-                  value={recordForm.receivedByCustom}
+                  aria-required="true" value={recordForm.receivedByCustom}
                   className={getFieldClass('receivedByCustom')}
                   onChange={(e) => handleFieldChange('receivedByCustom', e.target.value)}
                 />
@@ -262,167 +298,12 @@ export default function RecordForm({
           </div>
         </div>
 
-        {/* ── Group 3: Disposition ─────────────────────── */}
-        <div className="form-section">
-          <div className="form-section__title">Disposition</div>
-          <div className="modal__grid">
-            <label>
-              Referred to
-              <select
-                value={recordForm.referredTo || ''}
-                onChange={(e) => handleFieldChange('referredTo', e.target.value)}
-              >
-                <option value="">Select a unit</option>
-                {REFERRAL_OPTIONS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}
-              </select>
-            </label>
-            <label>
-              Date Referred Mode
-              <select
-                value={recordForm.dateReferredMode}
-                onChange={(e) =>
-                  setRecordForm((prev) => ({ ...prev, dateReferredMode: e.target.value, dateReferred: '' }))
-                }
-              >
-                <option value="DATE">Date Picker</option>
-                <option value="TEXT">User Input</option>
-              </select>
-            </label>
-            <label>
-              Date Referred
-              <input
-                type={recordForm.dateReferredMode === 'TEXT' ? 'text' : 'date'}
-                placeholder={recordForm.dateReferredMode === 'TEXT' ? 'Enter date referred' : undefined}
-                value={recordForm.dateReferred || ''}
-                onChange={(e) => handleFieldChange('dateReferred', e.target.value)}
-              />
-            </label>
-            <label>
-              Action Taken
-              <select
-                value={recordForm.actionTaken}
-                onChange={(e) => setRecordForm((prev) => ({ ...prev, actionTaken: e.target.value }))}
-              >
-                <option value="">Select Action</option>
-                <option value="DRAFTED">Drafted</option>
-                <option value="DISSEMINATED">Disseminated</option>
-                <option value="FILED">Filed</option>
-                <option value="User Input">User Input</option>
-              </select>
-            </label>
-
-            {recordForm.actionTaken === 'User Input' && (
-              <label>
-                Action Taken (Custom)
-                <input
-                  type="text"
-                  placeholder="Enter action taken"
-                  value={recordForm.actionTakenCustom}
-                  className={getFieldClass('actionTakenCustom')}
-                  onChange={(e) => handleFieldChange('actionTakenCustom', e.target.value)}
-                />
-              </label>
-            )}
-
-            <div className="modal__span form-panel__checkboxes form-panel__checkboxes--modal">
-              <span>Remarks (Sent Through)</span>
-              {[
-                { key: 'remarksEmail', label: 'Email' },
-                { key: 'remarksViber', label: 'Viber' },
-                { key: 'remarksHardCopy', label: 'Hard Copy' },
-              ].map(({ key, label }) => (
-                <label key={key}>
-                  <input
-                    type="checkbox"
-                    checked={recordForm[key]}
-                    disabled={recordForm.remarksCustom}
-                    onChange={(e) => setRecordForm((prev) => ({ ...prev, [key]: e.target.checked }))}
-                  />
-                  {label}
-                </label>
-              ))}
-              <label>
-                <input
-                  type="checkbox"
-                  checked={recordForm.remarksCustom}
-                  onChange={(e) => setRecordForm((prev) => ({
-                    ...prev,
-                    remarksCustom: e.target.checked,
-                    remarksCustomText: e.target.checked ? prev.remarksCustomText : '',
-                    remarksEmail: false,
-                    remarksViber: false,
-                    remarksHardCopy: false,
-                  }))}
-                />
-                Others
-              </label>
-              {recordForm.remarksCustom && (
-                <input
-                  type="text"
-                  placeholder="Enter custom remark"
-                  value={recordForm.remarksCustomText}
-                  onChange={(e) => setRecordForm((prev) => ({ ...prev, remarksCustomText: e.target.value }))}
-                  className="modal__span"
-                />
-              )}
-              <div className="form-panel__remarks">Output: {remarksText || '-'}</div>
-            </div>
-
-            <label>
-              Concerned Units
-              <select
-                value={recordForm.concernedUnits}
-                className={getFieldClass('concernedUnits')}
-                title="Units concerned with or affected by this document"
-                aria-label="Concerned Units"
-                onChange={(e) => handleFieldChange('concernedUnits', e.target.value)}
-              >
-                <option value="">Select a Unit</option>
-                {fromOpts.map((o) => <option key={o} value={o}>{o}</option>)}
-              </select>
-            </label>
-
-            {recordForm.concernedUnits === 'User Input' && (
-              <label>
-                Concerned Units (Custom)
-                <input
-                  type="text"
-                  placeholder="Enter concerned units"
-                  value={recordForm.concernedUnitsCustom}
-                  className={getFieldClass('concernedUnitsCustom')}
-                  onChange={(e) => handleFieldChange('concernedUnitsCustom', e.target.value)}
-                />
-              </label>
-            )}
-
-            <label>
-              Date Sent Mode
-              <select
-                value={recordForm.dateSentMode || 'DATE'}
-                onChange={(e) =>
-                  setRecordForm((prev) => ({ ...prev, dateSentMode: e.target.value, dateSent: '' }))
-                }
-              >
-                <option value="DATE">Date Picker</option>
-                <option value="TEXT">User Input</option>
-              </select>
-            </label>
-
-            <label>
-              Date Sent
-              <input
-                type={(recordForm.dateSentMode || 'DATE') === 'DATE' ? 'date' : 'text'}
-                placeholder={(recordForm.dateSentMode || 'DATE') === 'DATE' ? '' : 'Enter date sent'}
-                value={recordForm.dateSent}
-                onChange={(e) => setRecordForm((prev) => ({ ...prev, dateSent: e.target.value }))}
-              />
-            </label>
-          </div>
-        </div>
+        <DispositionFields record={recordForm} errors={formErrors} onChange={handleFieldChange}
+          remarksText={remarksText} fromOpts={fromOpts} />
 
         <div className="modal__actions">
           <button type="button" className="secondary new-record-modal__clear" disabled={isSaving} onClick={() => {
-            form.current.querySelector('input[type="file"]').value = '';
+            clearDraft();
             resetRecordForm();
             form.current.scrollTop = 0;
             heading.current.focus({ preventScroll: true });
@@ -432,13 +313,38 @@ export default function RecordForm({
           <button type="button" className="secondary" onClick={closeForm} disabled={isSaving}>
             Cancel
           </button>
+          <button type="button" className="secondary" disabled={isSaving} onClick={() => save(true)}>Save &amp; Add Another</button>
           <button type="submit" disabled={isSaving}>
             {isSaving ? 'Saving...' : 'Save'}
           </button>
         </div>
       </form>
+      {draft && <RecordConfirmDialog title={'Resume your ' + draft.section + ' draft?'}
+        description={'Restore unsaved fields in ' + SECTION_LABELS[draft.section] + '. ' +
+          (draft.reattach ? 'Please attach your files again.' : '')}
+        onEscape={onClose} cancelLabel="Resume Draft" confirmLabel="Discard Draft"
+        onConfirm={() => { clearDraft(); setDraft(null); }}
+        onKeepEditing={() => {
+          const { reattach, ...fields } = draft;
+          onResume(fields.section);
+          resetRecordForm(fields.section);
+          setRecordForm({ ...recordDefaults, ...fields, newFiles: [] });
+          if (fields.dateReceived) previewCtrlNumbers(fields.dateReceived, fields.section);
+          setNotice(reattach ? 'Draft restored. Please reattach your files.' : 'Draft restored.');
+          setDraft(null);
+        }} />}
+      {duplicates && (
+        <RecordConfirmDialog
+          matches={duplicates.matches}
+          onKeepEditing={() => setDuplicates(null)}
+          onConfirm={() => {
+            setDuplicates(null);
+            save(duplicates.another, true);
+          }}
+        />
+      )}
       {confirmDiscard && (
-        <DiscardRecordDialog onKeepEditing={() => setConfirmDiscard(false)} onDiscard={discardForm} />
+        <RecordConfirmDialog onKeepEditing={() => setConfirmDiscard(false)} onConfirm={discardForm} />
       )}
     </div>
   );

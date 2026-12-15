@@ -1,4 +1,6 @@
-import { copyCode, makeApiFetch } from '../utils';
+import SearchField from './SearchField';
+import RecordConfirmDialog from './RecordConfirmDialog';
+import { displayTimestamp, copyCode, makeApiFetch } from '../utils';
 import { useEffect, useRef, useState } from 'react';
 import { SECTIONS, SECTION_LABELS, parseSections, serializeSections } from '../constants';
 
@@ -33,6 +35,8 @@ export default function UserManagement({
 
   useEffect(() => {
     loadUsers();
+    const timer = setInterval(() => loadUsers(true), 15000);
+    return () => clearInterval(timer);
   }, [loadUsers]);
 
   const openAdd = () => {
@@ -141,8 +145,22 @@ export default function UserManagement({
     setModal((current) => (current.code === code ? { ...current, copyMessage } : current));
   };
 
-  const activeUsers = users.filter(isAccountActive);
-  const deactivatedUsers = users.filter((user) => !isAccountActive(user));
+  const [query, setQuery] = useState({});
+  const status = user => !isAccountActive(user) ? 'Deactivated' : user.pending ? 'Pending activation' : 'Active';
+  const matches = users.filter(user =>
+    user.username.toLowerCase().includes((query.username || '').trim().toLowerCase()) &&
+    (!query.section || parseSections(user.section).includes(query.section)) &&
+    (!query.role || user.role === query.role) && (!query.status || status(user) === query.status));
+  const activeUsers = matches.filter(user => status(user) === 'Active');
+  const pendingUsers = matches.filter(user => status(user) === 'Pending activation');
+  const deactivatedUsers = matches.filter(user => !isAccountActive(user));
+  const filter = (field, label, options) => (
+    <select aria-label={'Filter users by ' + field} value={query[field] || ''}
+      onChange={event => setQuery({ ...query, [field]: event.target.value })}>
+      <option value="">{label}</option>
+      {options.map(value => <option key={value}>{value}</option>)}
+    </select>
+  );
 
   const renderUserRow = (user, idx) => {
     const isActive = isAccountActive(user);
@@ -189,6 +207,8 @@ export default function UserManagement({
               : 'Disabled'}
           </span>
         </td>
+        <td>{displayTimestamp(user.lastLogin)}</td>
+        <td>{user.online ? 'Online' : 'Offline'}</td>
         <td className="user-management__actions">
           {pendingActivation && (
             <button
@@ -251,6 +271,15 @@ export default function UserManagement({
         </button>
       </div>
 
+      <div className="toolbar__row toolbar__row--main user-filters">
+        <SearchField placeholder="Search username…" aria-label="Search username"
+          value={query.username || ''} onChange={username => setQuery({ ...query, username })} />
+        {filter('section', 'All sections', SECTIONS)}
+        {filter('role', 'All roles', ['MC', 'SECTION', 'VIEWER'])}
+        {filter('status', 'All statuses', ['Active', 'Pending activation', 'Deactivated'])}
+        {Object.values(query).some(Boolean) && <button type="button" className="secondary" onClick={() => setQuery({})}>Clear All</button>}
+      </div>
+
       {isLoading ? (
         <p className="user-management__loading">Loading users...</p>
       ) : (
@@ -263,27 +292,34 @@ export default function UserManagement({
                 <th>Role</th>
                 <th>Section</th>
                 <th>Status</th>
+                <th>Last login</th>
+                <th>Connection</th>
                 <th>Actions</th>
               </tr>
             </thead>
             <tbody>
-              {users.length === 0 && (
+              {matches.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="user-management__empty">
+                  <td colSpan={8} className="user-management__empty">
                     No users found
                   </td>
                 </tr>
               )}
+              {activeUsers.length > 0 && <tr><th colSpan={8} scope="rowgroup">Active Accounts</th></tr>}
               {activeUsers.map(renderUserRow)}
+            </tbody>
+            <tbody>
+              {pendingUsers.length > 0 && <tr><th colSpan={8} scope="rowgroup">Pending Activation</th></tr>}
+              {pendingUsers.map((user, idx) => renderUserRow(user, activeUsers.length + idx))}
             </tbody>
             {deactivatedUsers.length > 0 && (
               <tbody aria-labelledby="deactivated-accounts-heading">
                 <tr>
-                  <th id="deactivated-accounts-heading" scope="rowgroup" colSpan={6}>
+                  <th id="deactivated-accounts-heading" scope="rowgroup" colSpan={8}>
                     Deactivated Accounts
                   </th>
                 </tr>
-                {deactivatedUsers.map((user, idx) => renderUserRow(user, activeUsers.length + idx))}
+                {deactivatedUsers.map((user, idx) => renderUserRow(user, activeUsers.length + pendingUsers.length + idx))}
               </tbody>
             )}
           </table>
@@ -461,32 +497,10 @@ export default function UserManagement({
       )}
 
       {/* â”€â”€ Delete Confirmation â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€ */}
-      {deleteConfirm && (
-        <div className="modal">
-          <div className="modal__card">
-            <h3>Confirm Delete</h3>
-            <p>
-              Permanently remove <strong>{deleteConfirm.username}</strong>? This action cannot be
-              undone.
-            </p>
-            <div className="modal__actions modal__actions--spread">
-              <div />
-              <div className="modal__actions">
-                <button type="button" className="secondary" onClick={() => setDeleteConfirm(null)}>
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  className="danger"
-                  onClick={() => handleDelete(deleteConfirm)}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+      {deleteConfirm && <RecordConfirmDialog title="Confirm Delete"
+        description={'Permanently remove ' + deleteConfirm.username + '? This action cannot be undone.'}
+        confirmLabel="Delete" cancelLabel="Cancel" onKeepEditing={() => setDeleteConfirm(null)}
+        onConfirm={() => { setDeleteConfirm(null); handleDelete(deleteConfirm); }} />}
     </div>
   );
 }

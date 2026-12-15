@@ -4,17 +4,15 @@ import { RecordRow } from './RecordTable';
 export default function ExpandedTableModal({
   displayRecords,
   activeSection,
-  setIsTableExpanded,
+  hidden, setIsTableExpanded,
   handleOpenEdit,
-  authToken,
 }) {
   const handleRowClick = (row) => {
-    setIsTableExpanded(false);
     handleOpenEdit(row);
   };
 
   return (
-    <div className="modal" onClick={() => setIsTableExpanded(false)}>
+    <div className="modal" inert={hidden} style={hidden ? { visibility: "hidden" } : undefined} onClick={() => setIsTableExpanded(false)}>
       <div
         className="modal__card modal__card--table"
         onClick={(e) => e.stopPropagation()}
@@ -40,7 +38,6 @@ export default function ExpandedTableModal({
             <RecordRow
               key={`expanded-${row.id || row.mcCtrlNo}`}
               row={row}
-              authToken={authToken}
               onEdit={handleRowClick}
               expanded
             />

@@ -18,26 +18,32 @@ export async function copyCode(input) {
 
 // ─── URL helpers ─────────────────────────────────────────────────────────────
 
-export function resolveFileUrl(fileUrl) {
-  if (!fileUrl) return '';
-  if (/^https?:\/\//i.test(fileUrl)) return fileUrl;
-  return `${API_BASE}${fileUrl.startsWith('/') ? '' : '/'}${fileUrl}`;
+export function recordFiles(record) {
+  const url = record.subjectFileUrl;
+  return record.attachments ?? (url ? [{ url, name: url.split('/').pop() }] : []);
 }
 
-export function isUsableRecord(record) {
-  return Boolean(record && record.id && record.section && record.mcCtrlNo && record.sectionCtrlNo);
-}
-
-export function getRecordFileHref(recordId, fileUrl, token) {
-  if (recordId && token) {
-    return `${API_BASE}/records/${recordId}/file?token=${encodeURIComponent(token)}`;
-  }
-  return resolveFileUrl(fileUrl);
+export function getRecordFileHref(recordId, fileUrl) {
+  return API_BASE + '/records/' + recordId + '/file?file=' + encodeURIComponent(fileUrl);
 }
 
 // ─── Date helpers ─────────────────────────────────────────────────────────────
 
 /** YYYY-MM-DD → MM/DD/YYYY for display */
+export function displayTimestamp(value) {
+  if (!value) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('en-US', {
+    month: '2-digit', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  });
+}
+
+export function isCalendarDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const date = new Date(value + 'T00:00:00Z');
+  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
+}
+
 export function toDisplayDate(isoDate) {
   if (!isoDate) return '';
   const match = isoDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -59,8 +65,8 @@ export function parseRemarksFlags(remarksText) {
   const raw = String(remarksText || '').trim();
   if (!raw) return { remarksEmail: false, remarksViber: false, remarksHardCopy: false, remarksCustom: false, remarksCustomText: '' };
 
-  // If it does NOT start with "sent through", treat the whole value as a custom (Others) entry
-  if (!raw.toLowerCase().startsWith('sent through')) {
+  // Only the full standard delivery format represents checkboxes. Preserve mixed text.
+  if (!/^sent through (?:email|viber|hard ?copy)(?:\s*\/\s*(?:email|viber|hard ?copy))*$/i.test(raw)) {
     return { remarksEmail: false, remarksViber: false, remarksHardCopy: false, remarksCustom: true, remarksCustomText: raw };
   }
 
@@ -87,10 +93,12 @@ export function makeApiFetch(authToken) {
     const isFormData = options.body instanceof FormData;
     if (!isFormData) headers['Content-Type'] = 'application/json';
     if (authToken) headers.Authorization = `Bearer ${authToken}`;
-    const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    const response = await fetch(`${API_BASE}${path}`, { ...options, headers }).catch(() => {
+      throw new Error('Cannot reach the DMS server. Check your connection and try again.');
+    });
     const data = await response.json().catch(() => ({}));
     if (authToken && response.status === 401) window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
-    if (!response.ok) throw new Error(data.error || 'Request failed');
+    if (!response.ok) throw Object.assign(new Error(data.error || 'Request failed'), { conflict: data.conflict, code: data.code });
     return data;
   };
 }

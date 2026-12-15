@@ -43,7 +43,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
           from: `Test User ${i}`,
           nature: `Test Record ${i}`,
           classification: 'Internal',
-          actionTaken: 'Pending'
+          actionTaken: ''
         });
 
       expect(response.status).toBe(200);
@@ -85,7 +85,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
         from: 'New User',
         nature: 'New Record',
         classification: 'Internal',
-        actionTaken: 'Pending'
+        actionTaken: ''
       });
 
     expect(newRecord.status).toBe(200);
@@ -109,7 +109,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
           from: `Test User ${i}`,
           nature: `Test Record ${i}`,
           classification: 'Internal',
-          actionTaken: 'Pending'
+          actionTaken: ''
         });
 
       expect(response.status).toBe(200);
@@ -133,7 +133,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
         from: 'New User',
         nature: 'New Record',
         classification: 'Internal',
-        actionTaken: 'Pending'
+        actionTaken: ''
       });
 
     expect(newRecord.status).toBe(200);
@@ -156,7 +156,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
         from: 'Test User',
         nature: 'Test Record',
         classification: 'Internal',
-        actionTaken: 'Pending'
+        actionTaken: ''
       });
 
     expect(response.status).toBe(200);
@@ -173,7 +173,7 @@ describe('Counter Auto-Reset on Empty Database', () => {
         from: 'Test User 2',
         nature: 'Test Record 2',
         classification: 'Internal',
-        actionTaken: 'Pending'
+        actionTaken: ''
       });
 
     expect(response2.status).toBe(200);

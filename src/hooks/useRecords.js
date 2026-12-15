@@ -1,3 +1,4 @@
+import { dispositionErrors } from '../disposition';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { io } from 'socket.io-client';
 import jsPDF from 'jspdf';
@@ -11,9 +12,27 @@ import {
   RECEIVED_BY,
   TABLE_COLUMNS,
   getFromOptions,
-  parseSections,
 } from '../constants';
-import { makeApiFetch, isUsableRecord, parseRemarksFlags, toDisplayDate } from '../utils';
+import { isCalendarDate, makeApiFetch, recordFiles, parseRemarksFlags, toDisplayDate } from '../utils';
+
+function recordBody(files, payload) {
+  const json = JSON.stringify(payload);
+  if (!files.length) return json;
+  const body = new FormData();
+  body.append('record', json);
+  files.forEach(file => body.append('file', file));
+  return body;
+}
+
+function dateErrors(form) {
+  const errors = {};
+  for (const key of ['dateReceived', 'targetDate', 'dateReferred', 'dateSent']) {
+    if (form[key] && form[key + 'Mode'] !== 'TEXT' && !isCalendarDate(form[key])) {
+      errors[key] = 'Enter a valid MM/DD/YYYY date.';
+    }
+  }
+  return errors;
+}
 
 function compareRecords(a, b) {
   const da = a?.dateReceived || '';
@@ -23,6 +42,12 @@ function compareRecords(a, b) {
   const ia = Number.isFinite(Number(a?.id)) ? Number(a.id) : 0;
   const ib = Number.isFinite(Number(b?.id)) ? Number(b.id) : 0;
   return ia - ib;
+}
+
+function mergeRecord(rows, next) {
+  const previous = rows.find(row => row.id === next.id);
+  if (previous?.version > next.version) return rows;
+  return sortRecords(previous ? rows.map(row => row.id === next.id ? next : row) : [...rows, next]);
 }
 
 function sortRecords(list) {
@@ -48,19 +73,13 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   const [formErrors, setFormErrors] = useState({});
   const [formErrorMessage, setFormErrorMessage] = useState('');
   const previewRequest = useRef(0);
-  const defaultSection = currentUser?.role === 'SECTION'
-    ? parseSections(currentUser.section).find(section => Object.hasOwn(DEFAULT_FROM, section)) || INITIAL_RECORD.section
-    : INITIAL_RECORD.section;
-  const recordDefaults = {
-    ...INITIAL_RECORD,
-    section: defaultSection,
-    fromValue: DEFAULT_FROM[defaultSection],
-    receivedBy: RECEIVED_BY[defaultSection]?.[0] || 'User Input',
-  };
-
-  const resetRecordForm = () => {
+  const [recordDefaults, setDefaults] = useState(INITIAL_RECORD);
+  const resetRecordForm = (section = recordForm.section || INITIAL_RECORD.section) => {
     previewRequest.current += 1;
-    setRecordForm(recordDefaults);
+    const defaults = { ...INITIAL_RECORD, section, fromValue: DEFAULT_FROM[section],
+      receivedBy: RECEIVED_BY[section]?.[0] || 'User Input' };
+    setDefaults(defaults);
+    setRecordForm(defaults);
     setFormErrors({});
     setFormErrorMessage('');
   };
@@ -72,25 +91,44 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   const [editFormErrors, setEditFormErrors] = useState({});
   const [editFormErrorMessage, setEditFormErrorMessage] = useState('');
 
+  // Replay writes received while a list request was in flight over its snapshot.
+  const pendingChanges = useRef(null);
+  const applyChange = useCallback(change => {
+    pendingChanges.current?.push(change);
+    setRecords(change);
+  }, []);
+  const fetchSequence = useRef(0);
   const refreshRecords = useCallback(
     async (showFeedback = false) => {
+      const sequence = ++fetchSequence.current;
+      pendingChanges.current = null;
       if (!authToken) {
+        setSyncError('');
+        setIsLoadingRecords(false);
         setRecords([]);
         return;
       }
+      pendingChanges.current = [];
       setIsLoadingRecords(true);
       try {
         const data = await makeApiFetch(authToken)('/records');
-        setRecords(sortRecords(data.records || []));
+        if (sequence !== fetchSequence.current) return;
+        setRecords(pendingChanges.current.reduce((rows, change) => change(rows), sortRecords(data.records || [])));
+        setSyncError('');
         if (showFeedback) {
           showToast('info', 'Records Refreshed', 'Table has been updated from server.');
         }
       } catch (error) {
+        if (sequence !== fetchSequence.current) return;
+        setSyncError('Could not refresh records. ' + error.message);
         if (showFeedback) {
           showToast('error', 'Refresh Failed', error.message);
         }
       } finally {
-        setIsLoadingRecords(false);
+        if (sequence === fetchSequence.current) {
+          pendingChanges.current = null;
+          setIsLoadingRecords(false);
+        }
       }
     },
     [authToken, showToast]
@@ -118,60 +156,89 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     refreshRecords(false);
   }, [refreshRecords]);
 
-  // ── Real-time socket ───────────────────────────────────────────────────────
+  const socketRef = useRef(null);
+  const editingId = editModal.open && currentUser?.role !== 'VIEWER' ? editModal.recordId : null;
+  const editingRef = useRef(null);
+  const [editors, setEditors] = useState([]);
+  const [syncError, setSyncError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const latest = editModal.open && records.find(row => row.id === editModal.recordId);
+  const newer = latest && latest.version > editBaseline?.version ? latest : null;
+
+  useEffect(() => {
+    editingRef.current = editingId;
+    setConflict(false);
+    setEditors([]);
+    socketRef.current?.emit?.('editing', editingId);
+  }, [editingId]);
+
   useEffect(() => {
     if (!authToken) return;
-
-    const socket = io(API_BASE, {
-      auth: { token: authToken },
-      reconnection: true,
-      reconnectionDelay: 1000,
-      reconnectionAttempts: 5,
-    });
-
+    const socket = io(API_BASE, { auth: { token: authToken }, reconnection: true });
+    socketRef.current = socket;
+    const self = currentUser.username;
+    const expire = () => window.dispatchEvent(new CustomEvent('dms-session-expired', { detail: authToken }));
+    let retry;
+    let connectedBefore = false;
+    const notifyLog = () => window.dispatchEvent(new Event('dms-record-change'));
+    const sync = () => refreshRecords(false);
+    socket.on('server_shutdown', expire);
     socket.on('disconnect', reason => {
-      if (reason==='io server disconnect') window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
+      setEditors([]);
+      if (reason === 'io server disconnect') expire();
+      else if (reason !== 'io client disconnect') setSyncError('Reconnecting to DMS. Records may be out of date.');
     });
     socket.on('connect_error', error => {
-      if (error.message==='Invalid token') window.dispatchEvent(new CustomEvent('dms-session-expired',{detail:authToken}));
+      if (error.message === 'Invalid token') return expire();
+      setSyncError('Live updates unavailable. Reconnecting…');
+      if (!socket.active) retry = setTimeout(() => socket.connect(), 3000);
     });
-    socket.on('record_created', (newRecord) => {
-      if (newRecord._actionBy === currentUser?.username) return;
-      setRecords((prev) => {
-        if (prev.some((r) => r.id === newRecord.id)) return prev;
-        const actor = newRecord._actionBy || 'another user';
-        showToast('success', 'New Record', `${newRecord.mcCtrlNo} was created by ${actor}`);
-        return sortRecords([...prev, newRecord]);
-      });
+    socket.on('connect', () => {
+      clearTimeout(retry);
+      if (editingRef.current) socket.emit('editing', editingRef.current);
+      if (connectedBefore || !pendingChanges.current) sync();
+      if (connectedBefore) notifyLog();
+      connectedBefore = true;
     });
-
-    socket.on('record_updated', (updated) => {
-      const isOwn = updated._actionBy === currentUser?.username;
-      setRecords((prev) => {
-        const next = sortRecords(prev.map((r) => (r.id === updated.id ? updated : r)));
-        if (!isOwn) {
-          const actor = updated._actionBy || 'another user';
-          showToast('info', 'Record Updated', `${updated.mcCtrlNo} was modified by ${actor}`);
-        }
-        return next;
-      });
+    socket.on('record_editors', ({ id, names }) => {
+      if (String(editingRef.current) === String(id)) setEditors(names.filter(name => name !== self));
     });
-
+    const receive = (row, created) => {
+      notifyLog();
+      applyChange(prev => mergeRecord(prev, row));
+      if (row._actionBy !== self) {
+        showToast(created ? 'success' : 'info', created ? 'New Record' : 'Record Updated',
+          row.mcCtrlNo + (created ? ' was created by ' : ' was modified by ') + (row._actionBy || 'another user'));
+      }
+    };
+    socket.on('record_created', row => receive(row, true));
+    socket.on('record_updated', row => receive(row, false));
     socket.on('record_deleted', ({ id, _actionBy }) => {
-      if (_actionBy === currentUser?.username) return;
-      setRecords((prev) => {
-        const deleted = prev.find((r) => r.id === id);
-        if (deleted) {
-          const actor = _actionBy || 'another user';
-          showToast('warning', 'Record Deleted', `${deleted.mcCtrlNo || 'Record'} was removed by ${actor}`);
-        }
-        return prev.filter((r) => r.id !== id);
-      });
+      notifyLog();
+      applyChange(prev => prev.filter(row => String(row.id) !== String(id)));
+      if (_actionBy !== self) showToast('warning', 'Record Deleted', 'A record was removed by ' + _actionBy);
     });
 
-    return () => socket.disconnect();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authToken]);
+    // Catch missed events after waking and refresh date-dependent statuses at midnight.
+    let timer;
+    const schedule = () => {
+      const midnight = new Date();
+      midnight.setHours(24, 0, 1, 0);
+      timer = setTimeout(() => { sync(); schedule(); }, midnight.getTime() - Date.now());
+    };
+    schedule();
+    window.addEventListener('online', sync);
+    window.addEventListener('focus', sync);
+    return () => {
+      window.removeEventListener('online', sync);
+      window.removeEventListener('focus', sync);
+      clearTimeout(timer);
+      clearTimeout(retry);
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [authToken, currentUser, refreshRecords, showToast, applyChange]);
 
   // ── Field change helpers ───────────────────────────────────────────────────
   const clearFieldError = (field) =>
@@ -182,20 +249,20 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
 
   const handleFieldChange = (field, value) => {
     setRecordForm((prev) => ({ ...prev, [field]: value }));
-    clearFieldError(field);
+    clearFieldError(field === 'newFiles' ? 'subjectText' : field);
     setFormErrorMessage('');
   };
 
   const handleEditFieldChange = (field, value) => {
     setEditForm((prev) => ({ ...prev, [field]: value }));
-    clearEditFieldError(field);
+    clearEditFieldError(['newFiles', 'removeFiles'].includes(field) ? 'subjectText' : field);
     setEditFormErrorMessage('');
   };
 
   // ── Preview control numbers ────────────────────────────────────────────────
   const previewCtrlNumbers = async (dateReceived, section) => {
     const request = ++previewRequest.current;
-    if (!dateReceived || !section || !authToken) return;
+    if (!isCalendarDate(dateReceived) || !section || !authToken) return;
     try {
       const preview = await makeApiFetch(authToken)('/control-numbers/preview', {
         method: 'POST',
@@ -213,77 +280,54 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   };
 
   // ── Create record ──────────────────────────────────────────────────────────
-  const handleSaveRecord = async (onSuccess) => {
+  const handleSaveRecord = async (onSuccess, { duplicateConfirmed = false } = {}) => {
     const errors = {};
     if (!recordForm.dateReceived) errors.dateReceived = 'Date received is required.';
-    if (!recordForm.subjectText && !recordForm.subjectFile) errors.subjectText = 'Provide a subject or upload a document.';
+    if (!recordForm.subjectText.trim() && !recordForm.newFiles.length) errors.subjectText = 'Provide a subject or upload a document.';
     if (!recordForm.fromValue) errors.fromValue = 'From field is required.';
     if (recordForm.fromValue === 'User Input' && !recordForm.fromCustom.trim()) errors.fromCustom = 'Please enter a custom from value.';
     if (!recordForm.targetDate) errors.targetDate = 'Target date is required.';
     if (!recordForm.receivedBy) errors.receivedBy = 'Received by is required.';
     if (recordForm.receivedBy === 'User Input' && !recordForm.receivedByCustom.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
-    if (recordForm.actionTaken === 'User Input' && !recordForm.actionTakenCustom.trim()) errors.actionTakenCustom = 'Please enter a custom action taken value.';
-    if (recordForm.concernedUnits === 'User Input' && !recordForm.concernedUnitsCustom.trim()) errors.concernedUnitsCustom = 'Please enter a custom concerned unit value.';
+    const invalidDates = dateErrors(recordForm);
+    Object.assign(errors, dispositionErrors(recordForm), invalidDates);
     if (Object.keys(errors).length > 0) {
       setFormErrors(errors);
-      setFormErrorMessage('Please complete the required fields highlighted in red.');
+      setFormErrorMessage(Object.keys(invalidDates).length ? 'Check the highlighted dates. Use MM/DD/YYYY.' : 'Please complete the required fields highlighted in red.');
       return;
     }
 
     setIsSaving(true);
     const apiFetch = makeApiFetch(authToken);
     try {
-      // ── Duplicate detection ──────────────────────────────────────────────
-      try {
-        const params = new URLSearchParams();
-        if (recordForm.subjectText) params.append('subjectText', recordForm.subjectText.trim());
-        if (recordForm.fromValue) params.append('fromValue', recordForm.fromValue);
-        if (recordForm.dateReceived) params.append('dateReceived', recordForm.dateReceived);
-        if (recordForm.section) params.append('section', recordForm.section);
-        const dupResult = await apiFetch(`/records/check-duplicate?${params.toString()}`);
-        if (dupResult.hasDuplicates && dupResult.matches.length > 0) {
-          const matchLines = dupResult.matches
-            .map((m) => `  • ${m.mcCtrlNo || `ID ${m.id}`} — "${m.subjectText}" (${m.dateReceived})`)
-            .join('\n');
-          const proceed = window.confirm(
-            `⚠️ Possible Duplicate Detected!\n\nAn existing record with the same subject was found:\n${matchLines}\n\nDo you still want to save this record?`
-          );
-          if (!proceed) {
-            setIsSaving(false);
-            return;
-          }
-        }
-      } catch {
-        // Duplicate-check errors are non-fatal — proceed with save
+      if (!duplicateConfirmed && recordForm.subjectText.trim()) {
+        const params = new URLSearchParams({
+          subjectText: recordForm.subjectText.trim(),
+          fromValue: recordForm.fromValue,
+          dateReceived: recordForm.dateReceived,
+          section: recordForm.section,
+        });
+        // Duplicate detection is advisory. Keep saving if the lookup is unavailable.
+        const result = await apiFetch(`/records/check-duplicate?${params}`).catch(() => null);
+        if (result?.hasDuplicates && result.matches?.length) return result.matches;
       }
-      // ── End duplicate detection ──────────────────────────────────────────
 
-      const { subjectFile, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, dateReferredMode: _drmNew, ...payload } = recordForm;
+      const { newFiles, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, dateReferredMode: _drmNew, ...payload } = recordForm;
       const resolvedFrom = recordForm.fromValue === 'User Input' ? recordForm.fromCustom : recordForm.fromValue;
       const resolvedConcernedUnits = recordForm.concernedUnits === 'User Input' ? recordForm.concernedUnitsCustom : recordForm.concernedUnits;
       const resolvedReceivedBy = recordForm.receivedBy === 'User Input' ? recordForm.receivedByCustom.trim() : recordForm.receivedBy;
       const resolvedActionTaken = recordForm.actionTaken === 'User Input' ? recordForm.actionTakenCustom : recordForm.actionTaken;
       const created = await apiFetch('/records', {
         method: 'POST',
-        body: JSON.stringify({ ...payload, fromValue: resolvedFrom, concernedUnits: resolvedConcernedUnits, receivedBy: resolvedReceivedBy, actionTaken: resolvedActionTaken, createdBy: currentUser.username }),
+        body: recordBody(newFiles, { ...payload, fromValue: resolvedFrom, concernedUnits: resolvedConcernedUnits, receivedBy: resolvedReceivedBy, actionTaken: resolvedActionTaken, createdBy: currentUser.username }),
       });
-      setRecords((prev) => sortRecords([...prev, created]));
+      applyChange(prev => mergeRecord(prev, created));
       showToast('success', 'Record Saved', `${created.mcCtrlNo} was created`);
-
-      if (subjectFile) {
-        const formData = new FormData();
-        formData.append('file', subjectFile);
-        try {
-          const saved = await apiFetch(`/records/${created.id}/upload`, { method: 'POST', body: formData });
-          if (isUsableRecord(saved)) setRecords((prev) => prev.map((r) => (r.id === saved.id ? saved : r)));
-        } catch (uploadErr) {
-          showToast('warning', 'Upload Warning', `Record saved, but file upload failed: ${uploadErr.message}`);
-        }
-      }
 
       resetRecordForm();
       onSuccess?.();
     } catch (error) {
+      setFormErrorMessage(error.message);
       showToast('error', 'Save Failed', error.message);
     } finally {
       setIsSaving(false);
@@ -292,6 +336,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
 
   // ── Open edit modal ────────────────────────────────────────────────────────
   const handleOpenEdit = (row) => {
+    setConflict(false);
     const flags = parseRemarksFlags(row.remarksText || row.remarks);
     const opts = getFromOptions(row.section);
     const knownActions = ['DRAFTED', 'DISSEMINATED', 'FILED'];
@@ -307,7 +352,9 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     const baseline = {
       ...row,
       ...flags,
-      subjectFile: null,
+      attachments: recordFiles(row),
+      newFiles: [],
+      removeFiles: [],
       fromValue: fromInOpts ? row.fromValue : 'User Input',
       fromCustom: fromInOpts ? '' : (row.fromValue || ''),
       receivedBy: receivedInOpts ? row.receivedBy : 'User Input',
@@ -332,19 +379,23 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   // ── Update record ──────────────────────────────────────────────────────────
   const handleUpdateRecord = async () => {
     if (!editModal.recordId) return;
+    if (newer) {
+      setConflict(true);
+      return;
+    }
     const errors = {};
     if (!editForm.dateReceived) errors.dateReceived = 'Date received is required.';
-    if (!editForm.subjectText && !editForm.subjectFile && !editForm.subjectFileUrl) errors.subjectText = 'Provide a subject or upload a document.';
+    if (!editForm.subjectText?.trim() && !editForm.newFiles.length && editForm.attachments.length === editForm.removeFiles.length) errors.subjectText = 'Provide a subject or upload a document.';
     if (!editForm.fromValue) errors.fromValue = 'From field is required.';
     if (editForm.fromValue === 'User Input' && !editForm.fromCustom?.trim()) errors.fromCustom = 'Please enter a custom from value.';
     if (!editForm.targetDate) errors.targetDate = 'Target date is required.';
     if (!editForm.receivedBy) errors.receivedBy = 'Received by is required.';
     if (editForm.receivedBy === 'User Input' && !editForm.receivedByCustom?.trim()) errors.receivedByCustom = 'Please enter a name for received by.';
-    if (editForm.actionTaken === 'User Input' && !editForm.actionTakenCustom?.trim()) errors.actionTakenCustom = 'Please enter a custom action taken value.';
-    if (editForm.concernedUnits === 'User Input' && !editForm.concernedUnitsCustom?.trim()) errors.concernedUnitsCustom = 'Please enter a custom concerned unit value.';
+    const invalidDates = dateErrors(editForm);
+    Object.assign(errors, dispositionErrors(editForm), invalidDates);
     if (Object.keys(errors).length > 0) {
       setEditFormErrors(errors);
-      setEditFormErrorMessage('Please complete the required edit fields highlighted in red.');
+      setEditFormErrorMessage(Object.keys(invalidDates).length ? 'Check the highlighted dates. Use MM/DD/YYYY.' : 'Please complete the required edit fields highlighted in red.');
       return;
     }
 
@@ -352,53 +403,28 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     setEditFormErrorMessage('');
     const apiFetch = makeApiFetch(authToken);
     try {
-      const { subjectFile, fromCustom: _fcEdit, actionTakenCustom: _atcEdit, receivedByCustom: _rbcEdit, concernedUnitsCustom: _cucEdit, targetDateMode: _tdmEdit, dateSentMode: _dsmEdit, dateReferredMode: _drmEdit, ...payload } = editForm;
+      const { newFiles, attachments: _saved, subjectFileUrl: _legacy, fromCustom: _fcEdit, actionTakenCustom: _atcEdit, receivedByCustom: _rbcEdit, concernedUnitsCustom: _cucEdit, targetDateMode: _tdmEdit, dateSentMode: _dsmEdit, dateReferredMode: _drmEdit, ...payload } = editForm;
       const resolvedEditFrom = editForm.fromValue === 'User Input' ? editForm.fromCustom : editForm.fromValue;
       const resolvedEditActionTaken = editForm.actionTaken === 'User Input' ? (editForm.actionTakenCustom || '') : editForm.actionTaken;
       const resolvedEditReceivedBy = editForm.receivedBy === 'User Input' ? (editForm.receivedByCustom || '') : editForm.receivedBy;
       const resolvedEditConcernedUnits = editForm.concernedUnits === 'User Input' ? (editForm.concernedUnitsCustom || '') : editForm.concernedUnits;
       const updated = await apiFetch(`/records/${editModal.recordId}`, {
         method: 'PUT',
-        body: JSON.stringify({ ...payload, fromValue: resolvedEditFrom, actionTaken: resolvedEditActionTaken, receivedBy: resolvedEditReceivedBy, concernedUnits: resolvedEditConcernedUnits, updatedBy: currentUser.username, version: editForm.version }),
+        body: recordBody(newFiles, { ...payload, fromValue: resolvedEditFrom, actionTaken: resolvedEditActionTaken, receivedBy: resolvedEditReceivedBy, concernedUnits: resolvedEditConcernedUnits, updatedBy: currentUser.username, version: editForm.version }),
       });
-      setRecords((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
-
-      if (subjectFile) {
-        const formData = new FormData();
-        formData.append('file', subjectFile);
-        try {
-          const next = await apiFetch(`/records/${editModal.recordId}/upload`, { method: 'POST', body: formData });
-          if (isUsableRecord(next)) setRecords((prev) => prev.map((r) => (r.id === next.id ? next : r)));
-        } catch (uploadErr) {
-          showToast('warning', 'Upload Warning', `Record updated, but file upload failed: ${uploadErr.message}`);
-        }
-      }
+      applyChange(prev => mergeRecord(prev, updated));
+      showToast('success', 'Changes Saved', updated.mcCtrlNo + ' was updated.');
 
       setEditFormErrors({});
       setEditModal({ open: false, recordId: null });
       setEditBaseline(null);
     } catch (error) {
-      if (error.message.includes('modified by another user') || error.message.includes('VERSION_CONFLICT')) {
-        const ok = window.confirm(
-          'Conflict Detected!\n\nThis record was modified by another user.\n\nClick OK to reload the latest version.\nClick Cancel to close without saving.'
-        );
-        if (ok) {
-          try {
-            const fresh = await apiFetch(`/records/${editModal.recordId}`);
-            handleOpenEdit(fresh);
-            showToast('info', 'Record Refreshed', 'Please review and save again.');
-          } catch (refreshErr) {
-            showToast('error', 'Refresh Failed', refreshErr.message);
-            setEditModal({ open: false, recordId: null });
-            setEditBaseline(null);
-          }
-        } else {
-          setEditModal({ open: false, recordId: null });
-          setEditBaseline(null);
-        }
+      if (error.code === 'VERSION_CONFLICT' || error.message.includes('modified by another user') || error.message.includes('VERSION_CONFLICT')) {
+        setConflict(true);
+        refreshRecords(false);
       } else {
         showToast('error', 'Update Failed', error.message);
-        setEditFormErrorMessage('Unable to update record right now. Please try again.');
+        setEditFormErrorMessage(error.message);
       }
     } finally {
       setIsSaving(false);
@@ -408,38 +434,20 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
   // ── Delete record ──────────────────────────────────────────────────────────
   const handleDeleteRecord = async () => {
     if (!editModal.recordId) return;
-    if (!window.confirm('Are you sure you want to delete this record? This action cannot be undone.')) return;
+    setDeleting(true);
     setIsSaving(true);
     setEditFormErrorMessage('');
     try {
       await makeApiFetch(authToken)(`/records/${editModal.recordId}`, { method: 'DELETE' });
-      setRecords((prev) => prev.filter((r) => r.id !== editModal.recordId));
+      applyChange((prev) => prev.filter((r) => r.id !== editModal.recordId));
       setEditModal({ open: false, recordId: null });
       setEditBaseline(null);
       showToast('success', 'Record Deleted', 'The record has been removed.');
     } catch (error) {
       showToast('error', 'Delete Failed', error.message);
-      setEditFormErrorMessage('Unable to delete record right now. Please try again.');
+      setEditFormErrorMessage(error.message);
     } finally {
-      setIsSaving(false);
-    }
-  };
-
-  // ── Remove uploaded file ───────────────────────────────────────────────────
-  const handleRemoveFile = async () => {
-    if (!editModal.recordId) return;
-    if (!window.confirm('Are you sure you want to remove this file? This action cannot be undone.')) return;
-    setIsSaving(true);
-    try {
-      await makeApiFetch(authToken)(`/records/${editModal.recordId}/file`, { method: 'DELETE' });
-      const updated = { ...editForm, subjectFileUrl: null };
-      setEditForm(updated);
-      setEditBaseline(updated);
-      setRecords((prev) => prev.map((r) => (r.id === editModal.recordId ? updated : r)));
-    } catch (error) {
-      showToast('error', 'Remove File Failed', error.message);
-      setEditFormErrorMessage('Unable to remove file. Please try again.');
-    } finally {
+      setDeleting(false);
       setIsSaving(false);
     }
   };
@@ -574,8 +582,8 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
       doc.setLineWidth(0.2);
       doc.line(margin, FOOTER_Y - 2, pageW - margin, FOOTER_Y - 2);
       const now = new Date();
-      const generated = now.toLocaleString('en-PH', {
-        month: 'long', day: 'numeric', year: 'numeric',
+      const generated = now.toLocaleString('en-US', {
+        month: '2-digit', day: '2-digit', year: 'numeric',
         hour: '2-digit', minute: '2-digit',
       });
       doc.setFont('helvetica', 'italic');
@@ -595,7 +603,7 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
         pdfSafe(row.sectionCtrlNo),
         pdfSafe(row.section),
         pdfSafe(toDisplayDate(row.dateReceived)),
-        pdfSafe(row.subjectText),
+        pdfSafe([row.subjectText, ...recordFiles(row).map(file => file.name)].filter(Boolean).join('\n')),
         pdfSafe(row.fromValue),
         pdfSafe(toDisplayDate(row.targetDate) || row.targetDate),
         pdfSafe(row.receivedBy),
@@ -720,7 +728,10 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
       body: JSON.stringify(body),
     });
-    if (!response.ok) throw new Error('Export failed');
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error || 'Could not download the export. Check your connection and retry.');
+    }
     const blob = await response.blob();
     const href = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -730,22 +741,24 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     window.URL.revokeObjectURL(href);
   }
 
-  const handleExportCsv = async () => {
+  const [exporting, setExporting] = useState('');
+  const runExport = (format, action) => async (...args) => {
+    if (exporting) return;
+    setExporting(format);
     try {
-      await downloadBlob('/export/csv', 'POST', { section: isMc ? null : currentUser.section }, 'records.csv');
-      showToast('success', 'Export Complete', 'CSV file downloaded successfully');
-    } catch (error) { showToast('error', 'Export Failed', error.message); }
+      await action(...args);
+      showToast('success', 'Export Complete', format + ' file downloaded successfully');
+    } catch (error) {
+      showToast('error', 'Export Failed', error.message);
+    } finally {
+      setExporting('');
+    }
   };
-
-  const handleExportExcel = async () => {
-    try {
-      await downloadBlob('/export', 'POST', { section: isMc ? null : currentUser.section }, 'records.xlsx');
-      showToast('success', 'Export Complete', 'Excel file downloaded successfully');
-    } catch (error) { showToast('error', 'Export Failed', error.message); }
-  };
+  const handleExportCsv = () => downloadBlob('/export/csv', 'POST', { section: isMc ? null : currentUser.section }, 'records.csv');
+  const handleExportExcel = () => downloadBlob('/export', 'POST', { section: isMc ? null : currentUser.section }, 'records.xlsx');
 
   return {
-    records, setRecords,
+    records, setRecords, latest, editors, newer, conflict, setConflict, deleting, syncError,
     isSaving,
     isLoadingRecords,
     recordForm, setRecordForm, recordDefaults, resetRecordForm,
@@ -763,10 +776,10 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
     handleOpenEdit,
     handleUpdateRecord,
     handleDeleteRecord,
-    handleRemoveFile,
-    handleExportPdf,
-    handleExportCsv,
-    handleExportExcel,
+    exporting,
+    handleExportPdf: runExport('PDF', handleExportPdf),
+    handleExportCsv: runExport('CSV', handleExportCsv),
+    handleExportExcel: runExport('Excel', handleExportExcel),
     refreshRecords,
   };
 }

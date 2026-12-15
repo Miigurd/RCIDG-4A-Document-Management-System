@@ -99,7 +99,7 @@ export const INITIAL_RECORD = {
   section: 'INVES',
   dateReceived: '',
   subjectText: '',
-  subjectFile: null,
+  newFiles: [],
   fromValue: 'IND',
   fromCustom: '',
   fromType: 'DEFAULT',

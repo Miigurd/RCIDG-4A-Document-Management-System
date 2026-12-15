@@ -3,10 +3,17 @@ import ReactDOM from 'react-dom/client';
 import './index.css';
 import App from './App';
 import ErrorBoundary from './ErrorBoundary';
-import { resumeOnReload } from './hooks/useAuth';
+import { restoreSession } from './hooks/useAuth';
 
 const root = ReactDOM.createRoot(document.getElementById('root'));
-resumeOnReload().then(() => {
+async function start() {
+  try {
+    await restoreSession();
+  } catch {
+    root.render(<p role="status">Reconnecting to the DMS server…</p>);
+    setTimeout(start, 3000);
+    return;
+  }
   root.render(
     <React.StrictMode>
       <ErrorBoundary>
@@ -14,4 +21,5 @@ resumeOnReload().then(() => {
       </ErrorBoundary>
     </React.StrictMode>
   );
-});
+}
+start();

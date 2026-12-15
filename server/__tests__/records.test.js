@@ -12,7 +12,7 @@ describe('Records API', () => {
   let testRecordId;
   let otherRecordId;
   let sectionToken;
-  const fixture = { section: 'INVES', dateReceived: '2026-02-18', subjectText: 'Fixture lookup', actionTaken: 'REVIEW' };
+  const fixture = { section: 'INVES', dateReceived: '2026-02-18', subjectText: 'Fixture lookup', actionTaken: 'REVIEW', concernedUnits: 'IND', dateSent: '2026-02-19' };
   async function createRecord(fields) {
     const response = await request(app).post('/records').set('Authorization', 'Bearer ' + authToken).send(fields).expect(200);
     expect(response.body.id).toBeDefined();
@@ -33,7 +33,7 @@ describe('Records API', () => {
     
     authToken = loginResponse.body.token;
     testRecordId = await createRecord(fixture);
-    otherRecordId = await createRecord({ section: 'OPN', dateReceived: '2025-11-01', subjectText: 'Earlier record', actionTaken: 'FILED' });
+    otherRecordId = await createRecord({ section: 'OPN', dateReceived: '2025-11-01', subjectText: 'Earlier record', actionTaken: 'FILED', concernedUnits: 'OMD', dateSent: '2025-11-02' });
     const sectionLogin = await require('./loginMc').login(app, 'NUP Tala - INVES', 'password');
     expect(sectionLogin.status).toBe(200);
     sectionToken = sectionLogin.body.token;
@@ -41,6 +41,122 @@ describe('Records API', () => {
 
   afterAll(async () => {
     if (server) await new Promise(resolve => server.close(resolve));
+  });
+
+  test('saves, appends, opens and removes individual attachments with version checks', async () => {
+    const auth = 'Bearer ' + authToken;
+    const created = await request(app).post('/records').set('Authorization', auth)
+      .field('record', JSON.stringify({ ...fixture, subjectText: '', section: 'OPN' }))
+      .attach('file', Buffer.from('first'), 'memo.pdf')
+      .attach('file', Buffer.from('second'), 'annex.docx').expect(200);
+    const base = '/records/' + created.body.id;
+    const [first, second] = created.body.attachments;
+    expect(first.name).toBe('memo.pdf');
+    expect(second.name).toBe('annex.docx');
+    await request(app).get(second.url).set('Authorization', 'Bearer ' + sectionToken).expect(403);
+    const csv = await request(app).post('/export/csv').set('Authorization', auth).send({ section: 'OPN' }).expect(200);
+    expect(csv.text).toContain('memo.pdf | annex.docx');
+    await request(app).get(base + '/file').query({ file: second.url }).set('Authorization', 'Bearer ' + sectionToken).expect(403);
+    const opened = await request(app).get(base + '/file').query({ file: second.url }).set('Authorization', auth).expect(200);
+    expect(opened.headers['content-disposition']).toContain('annex.docx');
+    const edited = await request(app).put(base).set('Authorization', auth)
+      .field('record', JSON.stringify({ version: created.body.version, removeFiles: [first.url] }))
+      .attach('file', Buffer.from('third'), 'memo.pdf').expect(200);
+    expect(edited.body.attachments.map(file => file.name)).toEqual(['annex.docx', 'memo.pdf']);
+    expect(edited.body.subjectFileUrl).toBe(second.url);
+    await request(app).get(base + '/file').query({ file: first.url }).set('Authorization', auth).expect(404);
+    await request(app).put(base).set('Authorization', auth)
+      .field('record', JSON.stringify({ version: created.body.version }))
+      .attach('file', Buffer.from('stale'), 'stale.pdf').expect(409);
+    const appended = await request(app).post(base + '/upload').set('Authorization', auth)
+      .attach('file', Buffer.from('extra'), 'extra.pdf').expect(200);
+    expect(appended.body.attachments).toHaveLength(3);
+    await request(app).post(base + '/upload').set('Authorization', auth)
+      .attach('file', Buffer.from('valid'), 'valid.pdf')
+      .attach('file', Buffer.from('bad'), 'bad.txt').expect(400);
+    const saved = await request(app).get(base).set('Authorization', auth).expect(200);
+    expect(saved.body.attachments).toEqual(appended.body.attachments);
+    await request(app).delete(base).set('Authorization', auth).expect(200);
+  });
+
+  test('appending to an older single-file record preserves the original upload', async () => {
+    const { db } = require('../lib/db');
+    const url = '/uploads/original.pdf';
+    const row = await db.createRecord({ ...fixture, mcCtrlNo: 'legacy', sectionCtrlNo: 'legacy', subjectFileUrl: url });
+    const auth = 'Bearer ' + authToken;
+    const base = '/records/' + row.id;
+    const result = await request(app).post(base + '/upload').set('Authorization', auth)
+      .attach('file', Buffer.from('new'), 'new.docx').expect(200);
+    expect(result.body.attachments.map(file => file.name)).toEqual(['original.pdf', 'new.docx']);
+    const removed = await request(app).delete(base + '/file').query({ file: result.body.attachments[1].url })
+      .set('Authorization', auth).expect(200);
+    expect(removed.body.attachments).toEqual([{ name: 'original.pdf', url }]);
+    await request(app).delete(base).set('Authorization', auth).expect(200);
+  });
+
+  test('create and edit reject every incomplete disposition group before saving', async () => {
+    const auth = 'Bearer ' + authToken;
+    const blank = { actionTaken: '', concernedUnits: '', dateSent: '' };
+    for (const fields of [
+      { referredTo: 'PCIDT - CAV' }, { dateReferred: '2026-02-19' },
+      { actionTaken: 'FILED' }, { concernedUnits: 'IND' }, { dateSent: '2026-02-19' },
+      { actionTaken: 'FILED', concernedUnits: 'IND', dateSent: '   ' },
+      { actionTaken: 'FILED', dateSent: '2026-02-19' },
+      { concernedUnits: 'IND', dateSent: '2026-02-19' },
+    ]) {
+      const body = { ...blank, ...fields };
+      await request(app).post('/records').set('Authorization', auth).send({ ...fixture, ...body }).expect(400);
+      await request(app).put('/records/' + testRecordId).set('Authorization', auth).send(body).expect(400);
+    }
+    const base = '/records/' + testRecordId;
+    await request(app).put(base).set('Authorization', auth).send({ dateSent: '' }).expect(400);
+    await request(app).put(base).set('Authorization', auth)
+      .send({ referredTo: 'PCIDT - CAV', dateReferred: 'Today' }).expect(200);
+    await request(app).put(base).set('Authorization', auth).send({ referredTo: '' }).expect(400);
+    await request(app).put(base).set('Authorization', auth).send({ referredTo: '', dateReferred: '' }).expect(200);
+  });
+
+  test('re-evaluates stored pending status and checks the selected assigned section through day 30', async () => {
+    const { db } = require('../lib/db');
+    const id = await createRecord({ section: 'OPN', dateReceived: '2001-01-01', targetDate: '2001-01-03', subjectText: 'Day boundary' });
+    const username = 'NUP San Pedro';
+    await db.securityTransaction(async q => {
+      await q("UPDATE records SET status='Pending' WHERE id=?", [id]);
+      await q('UPDATE users SET section=? WHERE username=?', ['["ADM","OPN"]', username]);
+    });
+    const login = await require('./loginMc').login(app, username, 'password');
+    const auth = 'Bearer ' + login.body.token;
+    const list = await request(app).get('/records').set('Authorization', auth).expect(200);
+    expect(list.body.records.find(row => row.id === id).status).toBe('Overdue');
+    const check = section => request(app).get('/records/check-duplicate')
+      .query({ subjectText: 'day boundary', section, dateReceived: '2001-01-31' })
+      .set('Authorization', auth).expect(200);
+    expect((await check('OPN')).body.matches.map(row => row.id)).toEqual([id]);
+    expect((await check('ADM')).body.matches).toEqual([]);
+    await request(app).delete('/records/' + id).set('Authorization', 'Bearer ' + authToken).expect(200);
+  });
+
+  test('preserves custom remarks and rejects duplicate content even under different names', async () => {
+    const auth = 'Bearer ' + authToken;
+    const remarks = 'Email / delivered by courier, signed';
+    const payload = { ...fixture, remarksCustom: true, remarksCustomText: remarks };
+    await request(app).post('/records').set('Authorization', auth).field('record', JSON.stringify(payload))
+      .attach('file', Buffer.from('same'), 'one.pdf').attach('file', Buffer.from('same'), 'two.pdf').expect(400);
+    const saved = await request(app).post('/records').set('Authorization', auth).field('record', JSON.stringify(payload))
+      .attach('file', Buffer.from('same'), 'one.pdf').expect(200);
+    const url = '/records/' + saved.body.id;
+    await request(app).post(url + '/upload').set('Authorization', auth)
+      .attach('file', Buffer.from('same'), 'again.pdf').expect(400);
+    const edit = await request(app).put(url).set('Authorization', auth).send({ fromValue: 'IND' }).expect(200);
+    expect(edit.body.remarks).toBe(remarks);
+    const list = await request(app).get('/records').set('Authorization', auth).expect(200);
+    expect(list.body.records.find(row => row.id === saved.body.id).remarksText).toBe(remarks);
+    const csv = await request(app).post('/export/csv').set('Authorization', auth).send({}).expect(200);
+    expect(csv.text).toContain(remarks);
+    expect(csv.text).toContain('02/18/2026');
+    await request(app).get('/records/check-duplicate?section=OPN&subjectText=Memo')
+      .set('Authorization', 'Bearer ' + sectionToken).expect(403);
+    await request(app).delete(url).set('Authorization', auth).expect(200);
   });
 
   describe('POST /records', () => {
@@ -51,8 +167,7 @@ describe('Records API', () => {
         subjectText: 'Employee Request',
         fromValue: 'IND',
         receivedBy: 'NUP Tala',
-        actionTaken: 'DRAFTED',
-        concernedUnits: 'IND'
+        actionTaken: '', concernedUnits: '', dateSent: ''
       };
 
       const response = await request(app)
@@ -104,7 +219,7 @@ describe('Records API', () => {
           targetDate: '2026-03-01',
           receivedBy: 'NUP Tala',
           actionTaken: 'DRAFTED',
-          concernedUnits: 'IND'
+          concernedUnits: 'IND', dateSent: '2026-02-19'
         });
 
       expect(response.status).toBe(200);
@@ -252,7 +367,7 @@ describe('Records API', () => {
           from: 'To Delete',
           nature: 'Test',
           classification: 'Internal',
-          actionTaken: 'Filed'
+          actionTaken: 'Filed', concernedUnits: 'IND', dateSent: '2026-02-18'
         });
 
       const recordId = createResponse.body.id;
@@ -291,7 +406,11 @@ describe('Records API', () => {
       expect(response.headers['content-disposition']).toMatch(/attachment/);
     });
 
-    test('should export filtered records', async () => {
+    test('exports filtered records with separate attachment columns', async () => {
+      await request(app).post('/records/' + otherRecordId + '/upload')
+        .set('Authorization', 'Bearer ' + authToken)
+        .attach('file', Buffer.from('one'), 'letter.pdf')
+        .attach('file', Buffer.from('two'), 'appendix.docx').expect(200);
       const response = await request(app)
         .post('/export').send({ section: 'OPN' })
         .buffer(true).parse((res, done) => {
@@ -309,6 +428,8 @@ describe('Records API', () => {
       expect(sheet.actualRowCount).toBe(2);
       expect(sheet.getCell('C2').value).toBe('OPN');
       expect(sheet.getCell('E2').value).toBe('Earlier record');
+      expect(sheet.getCell('O2').text).toBe('letter.pdf');
+      expect(sheet.getCell('P2').text).toBe('appendix.docx');
     });
   });
 

@@ -44,7 +44,7 @@ describe('Control Number Management', () => {
             from: `Test User ${i}`,
             nature: `Test Record ${i}`,
             classification: 'Internal',
-            actionTaken: 'Pending'
+            actionTaken: ''
           });
 
         expect(response.status).toBe(200);
@@ -90,7 +90,7 @@ describe('Control Number Management', () => {
           from: 'Test User',
           nature: 'Test',
           classification: 'Internal',
-          actionTaken: 'Pending'
+          actionTaken: ''
         });
 
       const response = await request(app)

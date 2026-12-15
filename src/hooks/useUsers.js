@@ -1,19 +1,21 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import { makeApiFetch } from '../utils';
 
 export function useUsers({ authToken, showToast }) {
   const [users, setUsers] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
 
-  const loadUsers = useCallback(async () => {
+  const sequence = useRef(0);
+  const loadUsers = useCallback(async (quiet = false) => {
     if (!authToken) return;
-    setIsLoading(true);
+    const request = ++sequence.current;
+    if (!quiet) setIsLoading(true);
     try {
       const apiFetch = makeApiFetch(authToken);
       const data = await apiFetch('/users');
-      setUsers(data.users || []);
+      if (request === sequence.current) setUsers(data.users || []);
     } catch (err) {
-      showToast('error', 'Error', err.message);
+      if (!quiet) showToast('error', 'Unable to load accounts', err.message);
     } finally {
       setIsLoading(false);
     }
@@ -27,6 +29,7 @@ export function useUsers({ authToken, showToast }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, role, section }),
       });
+      sequence.current += 1;
       setUsers((prev) =>
         [...prev, data.user].sort((a, b) => a.username.localeCompare(b.username))
       );
@@ -44,6 +47,7 @@ export function useUsers({ authToken, showToast }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fields),
       });
+      sequence.current += 1;
       setUsers((prev) => prev.map((u) => (u.id === id ? { ...u, ...data.user } : u)));
       showToast('success', 'User Updated', 'Changes saved');
       return data.user;
@@ -55,6 +59,7 @@ export function useUsers({ authToken, showToast }) {
     async (id, username) => {
       const apiFetch = makeApiFetch(authToken);
       await apiFetch(`/users/${id}`, { method: 'DELETE' });
+      sequence.current += 1;
       setUsers((prev) => prev.filter((u) => u.id !== id));
       showToast('success', 'User Deleted', `${username} has been removed`);
     },

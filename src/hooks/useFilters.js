@@ -1,3 +1,4 @@
+import { isCalendarDate, recordFiles } from '../utils';
 import { useState, useEffect, useMemo } from 'react';
 import { SECTION_LABELS, parseSections } from '../constants';
 
@@ -41,7 +42,7 @@ function matchesSearch(row, search) {
     // Plain token — search across all relevant fields
     const hay = [
       row.mcCtrlNo, row.sectionCtrlNo, row.section,
-      row.subjectText, row.fromValue, row.receivedBy, row.referredTo, row.dateReferred,
+      row.subjectText, ...recordFiles(row).map(file => file.name), row.fromValue, row.receivedBy, row.referredTo, row.dateReferred,
       row.concernedUnits, row.actionTaken, row.status,
       row.remarks, row.dateSent, row.targetDate,
     ].filter(Boolean).join(' ').toLowerCase();
@@ -49,40 +50,40 @@ function matchesSearch(row, search) {
   });
 }
 
+const defaults = {
+  search: '', filterSection: 'ALL', filterAction: 'ALL', filterStatus: 'ALL',
+  filterMonth: '', filterYear: '', dateFrom: '', dateTo: '', sortOrder: 'asc',
+};
+
+function readSettings(key) {
+  let saved;
+  try { if (key) saved = JSON.parse(localStorage.getItem(key)); } catch {}
+  return { ...defaults, ...saved, key };
+}
+
 export function useFilters({ records, currentUser, isMc, activeSection }) {
-  const [search, setSearch] = useState(() => localStorage.getItem('dms_search') || '');
-  const [filterSection, setFilterSection] = useState(() => localStorage.getItem('dms_filterSection') || 'ALL');
-  const [filterAction, setFilterAction] = useState(() => localStorage.getItem('dms_filterAction') || 'ALL');
-  const [filterStatus, setFilterStatus] = useState(() => localStorage.getItem('dms_filterStatus') || 'ALL');
-  const [filterMonth, setFilterMonth] = useState(() => localStorage.getItem('dms_filterMonth') || '');
-  const [filterYear, setFilterYear] = useState(() => localStorage.getItem('dms_filterYear') || '');
-  const [dateFrom, setDateFrom] = useState(() => localStorage.getItem('dms_dateFrom') || '');
-  const [dateTo, setDateTo] = useState(() => localStorage.getItem('dms_dateTo') || '');
-  const [sortOrder, setSortOrder] = useState(() => localStorage.getItem('dms_sortOrder') || 'asc');
-
-  // Persist filters to localStorage
-  useEffect(() => { localStorage.setItem('dms_search', search); }, [search]);
-  useEffect(() => { localStorage.setItem('dms_filterSection', filterSection); }, [filterSection]);
-  useEffect(() => { localStorage.setItem('dms_filterAction', filterAction); }, [filterAction]);
-  useEffect(() => { localStorage.setItem('dms_filterStatus', filterStatus); }, [filterStatus]);
-  useEffect(() => { localStorage.setItem('dms_filterMonth', filterMonth); }, [filterMonth]);
-  useEffect(() => { localStorage.setItem('dms_filterYear', filterYear); }, [filterYear]);
-  useEffect(() => { localStorage.setItem('dms_dateFrom', dateFrom); }, [dateFrom]);
-  useEffect(() => { localStorage.setItem('dms_dateTo', dateTo); }, [dateTo]);
-  useEffect(() => { localStorage.setItem('dms_sortOrder', sortOrder); }, [sortOrder]);
-
-  const clearFilters = () => {
-    setFilterAction('ALL');
-    setFilterSection('ALL');
-    setFilterStatus('ALL');
-    setFilterMonth('');
-    setFilterYear('');
-    setDateFrom('');
-    setDateTo('');
-    setSortOrder('asc');
-  };
-
-  const isFiltered = filterAction !== 'ALL' || (activeSection === 'MC Master List' && filterSection !== 'ALL') ||
+  const key = currentUser && 'dms.filters.' + currentUser.id + ':' + currentUser.username;
+  const [settings, setSettings] = useState(() => readSettings(key));
+  if (settings.key !== key) setSettings(readSettings(key));
+  const { search, filterSection, filterAction, filterStatus, filterMonth, filterYear, dateFrom, dateTo, sortOrder } = settings;
+  useEffect(() => {
+    if (!settings.key) return;
+    try { localStorage.setItem(settings.key, JSON.stringify(settings)); } catch {}
+  }, [settings]);
+  const change = field => value => setSettings(prev => ({
+    ...prev, [field]: typeof value === 'function' ? value(prev[field]) : value,
+  }));
+  const setSearch = change('search');
+  const setFilterSection = change('filterSection');
+  const setFilterAction = change('filterAction');
+  const setFilterStatus = change('filterStatus');
+  const setFilterMonth = change('filterMonth');
+  const setFilterYear = change('filterYear');
+  const setDateFrom = change('dateFrom');
+  const setDateTo = change('dateTo');
+  const setSortOrder = change('sortOrder');
+  const clearFilters = () => setSettings({ ...defaults, key });
+  const isFiltered = Boolean(search) || filterAction !== 'ALL' || (activeSection === 'MC Master List' && filterSection !== 'ALL') ||
     filterStatus !== 'ALL' || filterMonth || filterYear || dateFrom || dateTo || sortOrder !== 'asc';
 
   const displayRecords = useMemo(() => {
@@ -91,6 +92,8 @@ export function useFilters({ records, currentUser, isMc, activeSection }) {
       (key) => SECTION_LABELS[key] === activeSection
     );
 
+    const from = isCalendarDate(dateFrom) ? dateFrom : '';
+    const to = isCalendarDate(dateTo) ? dateTo : '';
     const filtered = records.filter((row) => {
       const isViewer = currentUser?.role === 'VIEWER';
       if (!isMc && !isViewer && !assignedSections.includes(row.section)) return false;
@@ -103,8 +106,8 @@ export function useFilters({ records, currentUser, isMc, activeSection }) {
         if (filterYear && year !== filterYear) return false;
         if (filterMonth && month !== filterMonth) return false;
       }
-      if (dateFrom && row.dateReceived < dateFrom) return false;
-      if (dateTo && row.dateReceived > dateTo) return false;
+      if (from && row.dateReceived < from) return false;
+      if (to && row.dateReceived > to) return false;
       if (!matchesSearch(row, search)) return false;
       return true;
     });
