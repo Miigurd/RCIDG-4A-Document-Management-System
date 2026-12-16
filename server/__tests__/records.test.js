@@ -94,22 +94,29 @@ describe('Records API', () => {
     await request(app).delete(base).set('Authorization', auth).expect(200);
   });
 
-  test('create and edit reject every incomplete disposition group before saving', async () => {
+  test('create and edit reject incomplete referrals but accept independent action fields', async () => {
     const auth = 'Bearer ' + authToken;
     const blank = { actionTaken: '', concernedUnits: '', dateSent: '' };
     for (const fields of [
       { referredTo: 'PCIDT - CAV' }, { dateReferred: '2026-02-19' },
+    ]) {
+      await request(app).post('/records').set('Authorization', auth).send({ ...fixture, ...fields }).expect(400);
+      await request(app).put('/records/' + testRecordId).set('Authorization', auth).send(fields).expect(400);
+    }
+    for (const fields of [
       { actionTaken: 'FILED' }, { concernedUnits: 'IND' }, { dateSent: '2026-02-19' },
       { actionTaken: 'FILED', concernedUnits: 'IND', dateSent: '   ' },
       { actionTaken: 'FILED', dateSent: '2026-02-19' },
       { concernedUnits: 'IND', dateSent: '2026-02-19' },
     ]) {
       const body = { ...blank, ...fields };
-      await request(app).post('/records').set('Authorization', auth).send({ ...fixture, ...body }).expect(400);
-      await request(app).put('/records/' + testRecordId).set('Authorization', auth).send(body).expect(400);
+      const id = await createRecord({ ...fixture, subjectText: 'Independent action', ...body });
+      await request(app).put('/records/' + id).set('Authorization', auth).send(blank).expect(200);
+      await request(app).put('/records/' + id).set('Authorization', auth).send(body).expect(200);
+      await request(app).delete('/records/' + id).set('Authorization', auth).expect(200);
     }
     const base = '/records/' + testRecordId;
-    await request(app).put(base).set('Authorization', auth).send({ dateSent: '' }).expect(400);
+    await request(app).put(base).set('Authorization', auth).send({ dateSent: '' }).expect(200);
     await request(app).put(base).set('Authorization', auth)
       .send({ referredTo: 'PCIDT - CAV', dateReferred: 'Today' }).expect(200);
     await request(app).put(base).set('Authorization', auth).send({ referredTo: '' }).expect(400);
@@ -160,26 +167,26 @@ describe('Records API', () => {
   });
 
   describe('POST /records', () => {
-    test('accepts a manual section number and still assigns automatic numbers', async () => {
+    test('ignores manual section numbers on create and edit', async () => {
       const auth = 'Bearer ' + authToken;
       const fields = { section: 'ADM', dateReceived: '2026-02-20', subjectText: 'Manual section control number' };
       const { body: manual } = await request(app).post('/records').set('Authorization', auth)
         .send({ ...fields, sectionCtrlNo: '  ADM-MANUAL  ' }).expect(200);
-      expect(manual.sectionCtrlNo).toBe('ADM-MANUAL');
+      expect(manual.sectionCtrlNo).toMatch(/-ADM-260220-01$/);
       expect(manual.mcCtrlNo).toMatch(/-MC-2026-0220-01$/);
 
       const { body: edited } = await request(app).put('/records/' + manual.id).set('Authorization', auth)
         .send({ sectionCtrlNo: 'ADM-CORRECTED', version: manual.version }).expect(200);
-      expect(edited.sectionCtrlNo).toBe('ADM-CORRECTED');
+      expect(edited.sectionCtrlNo).toBe(manual.sectionCtrlNo);
       expect(edited.mcCtrlNo).toBe(manual.mcCtrlNo);
 
       const { body: blankEdit } = await request(app).put('/records/' + manual.id).set('Authorization', auth)
         .send({ sectionCtrlNo: ' ', version: edited.version }).expect(200);
-      expect(blankEdit.sectionCtrlNo).toBe('ADM-CORRECTED');
+      expect(blankEdit.sectionCtrlNo).toBe(manual.sectionCtrlNo);
 
       const { body: automatic } = await request(app).post('/records').set('Authorization', auth)
         .send({ ...fields, subjectText: 'Automatic section control number' }).expect(200);
-      expect(automatic.sectionCtrlNo).toMatch(/-ADM-260220-01$/);
+      expect(automatic.sectionCtrlNo).toMatch(/-ADM-260220-02$/);
       expect(automatic.mcCtrlNo).toMatch(/-MC-2026-0220-02$/);
     });
 

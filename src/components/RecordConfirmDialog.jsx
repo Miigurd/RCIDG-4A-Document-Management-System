@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef } from 'react';
 import { toDisplayDate } from '../utils';
 
-export default function RecordConfirmDialog({ onEscape, title, description, confirmLabel, cancelLabel, danger, matches, onKeepEditing, onConfirm }) {
+export default function RecordConfirmDialog({ onEscape, title, description, confirmLabel, cancelLabel, danger, matches, onKeepEditing, onConfirm, onSaveDraft }) {
   const dialog = useRef(null);
   const keepEditing = useRef(null);
   const titleId = useId();
@@ -56,6 +56,7 @@ export default function RecordConfirmDialog({ onEscape, title, description, conf
         <button ref={keepEditing} type="button" className="secondary" onClick={dismiss}>
           {cancelLabel || 'Keep Editing'}
         </button>
+        {onSaveDraft && <button type="button" onClick={onSaveDraft}>Save Draft</button>}
         <button type="button" className={matches || danger === false ? undefined : 'danger'} onClick={() => {
           dialog.current.close();
           onConfirm();

@@ -8,8 +8,7 @@ export default function DispositionFields({ record, errors, onChange, fromOpts, 
     <div className="form-section">
       <div className="form-section__title">Disposition</div>
       <small className="disposition-hint">
-        Both groups are optional. For a referral, fill in Referred to and Date Referred.
-        For an action, fill in Action Taken, Concerned Units and Date Sent.
+        For a referral, fill in both Referred to and Date Referred. Each Action field is optional.
       </small>
       <fieldset className="disposition-group">
         <legend>Referral</legend>
@@ -74,7 +73,7 @@ export default function DispositionFields({ record, errors, onChange, fromOpts, 
               data-modified={modified('concernedUnits')} value={record.concernedUnits || ''}
               onChange={(e) => onChange('concernedUnits', e.target.value)}
             >
-              <option value="">Select a Unit</option>
+              <option value="">Select a unit</option>
               {fromOpts.map((o) => <option key={o} value={o}>{o}</option>)}
             </select>
           </label>

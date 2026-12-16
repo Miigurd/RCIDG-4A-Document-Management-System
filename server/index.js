@@ -361,11 +361,6 @@ function validateDisposition(payload, current = {}) {
   if (filled('referredTo') !== filled('dateReferred')) {
     errors.push('Complete both Referred to and Date Referred, or leave both blank');
   }
-  const isDrafted = String(payload.actionTaken ?? current.actionTaken ?? '').trim().toUpperCase() === 'DRAFTED';
-  const sent = ['actionTaken', 'concernedUnits', 'dateSent'];
-  if (!isDrafted && sent.some(filled) && !sent.every(filled)) {
-    errors.push('Complete Action Taken, Concerned Units and Date Sent together, or leave all three blank');
-  }
   return errors;
 }
 
@@ -518,14 +513,13 @@ app.get('/sections', (_req, res) => {
   res.json({ sections: ['INVES', 'INTEL', 'ADM', 'OPN', 'PCR', 'ISO', 'PSMU'] });
 });
 
-async function getNextControlNumbers(section, dateReceived, preview = false, sectionOverride = '') {
+async function getNextControlNumbers(section, dateReceived, preview = false) {
   const getCounter = preview ? db.getNextCounterPreview : db.getNextCounter;
   const mcSeq = await getCounter({ scope: 'MC', section: null, dateReceived });
+  const sectionSeq = await getCounter({ scope: 'SECTION', section, dateReceived });
   const prefix = controlNumberPrefix(config.office.officeId);
   const mcCtrlNo = formatMcCtrlNo(prefix, dateReceived, mcSeq);
-  const sectionCtrlNo = sectionOverride || formatSectionCtrlNo(
-    prefix, section, dateReceived, await getCounter({ scope: 'SECTION', section, dateReceived }),
-  );
+  const sectionCtrlNo = formatSectionCtrlNo(prefix, section, dateReceived, sectionSeq);
   return { mcCtrlNo, sectionCtrlNo };
 }
 
@@ -647,8 +641,7 @@ app.post('/records', authMiddleware, denyViewer, upload.array('file'), withRecor
   
   const duplicate = await duplicateUpload(req.files);
   if (duplicate) return res.status(400).json({ error: duplicate });
-  const sectionOverride = typeof payload.sectionCtrlNo === 'string' ? payload.sectionCtrlNo : '';
-  const { mcCtrlNo, sectionCtrlNo } = await getNextControlNumbers(payload.section, payload.dateReceived, false, sectionOverride);
+  const { mcCtrlNo, sectionCtrlNo } = await getNextControlNumbers(payload.section, payload.dateReceived, false);
   const remarksText = normalizeRemarks(payload);
   
   // Calculate initial status
@@ -835,7 +828,9 @@ const updateWithFiles = withRecordFiles(async (req, res) => {
     
     const fileOnly = req.method !== 'PUT';
     const payload = fileOnly ? {} : sanitizeInput(req.body);
-    if (typeof payload.sectionCtrlNo !== 'string' || !payload.sectionCtrlNo) delete payload.sectionCtrlNo;
+    // Older clients may still send editable control numbers.
+    delete payload.sectionCtrlNo;
+    delete payload.mcCtrlNo;
     if (req.method === 'POST' && !req.files.length) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
@@ -873,7 +868,7 @@ const updateWithFiles = withRecordFiles(async (req, res) => {
     
     // Track field changes for audit log
     const fieldsToTrack = [
-      'sectionCtrlNo', 'section', 'dateReceived', 'subjectText', 'fromValue', 'targetDate',
+      'section', 'dateReceived', 'subjectText', 'fromValue', 'targetDate',
       'receivedBy', 'referredTo', 'dateReferred', 'actionTaken', 'remarks', 'concernedUnits', 'dateSent', 'status'
     ];
     

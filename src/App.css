@@ -621,11 +621,6 @@ textarea:focus {
   color: var(--danger);
 }
 
-.toolbar__clear-filters:hover {
-  background: var(--danger);
-  color: var(--white);
-}
-
 .toolbar button {
   height: 34px;
   border: 1.5px solid var(--border);
@@ -644,6 +639,12 @@ textarea:focus {
   border-color: var(--blue-400);
   transform: translateY(-1px);
   box-shadow: var(--shadow-sm);
+}
+
+.toolbar button.toolbar__clear-filters:is(:hover, :focus-visible) {
+  background: var(--panel);
+  color: var(--text);
+  border-color: var(--blue-400);
 }
 
 /* Refresh on the left, styled as a ghost/secondary button */

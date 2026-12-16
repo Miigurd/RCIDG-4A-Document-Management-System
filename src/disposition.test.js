@@ -10,17 +10,14 @@ test('Date Sent and Concerned Units are optional for Drafted', () => {
   }
 });
 
-test('each disposition group is independently optional or complete in every combination', () => {
+test('only referral fields depend on each other in all 32 combinations', () => {
   const fields = ['referredTo', 'dateReferred', 'actionTaken', 'dateSent', 'concernedUnits'];
   const values = ['PCIDT - CAV', 'Today', 'FILED', '2026-02-19', 'IND'];
   for (let mask = 0; mask < 32; mask++) {
     const form = Object.fromEntries(fields.map((key, i) => [key, mask & (1 << i) ? values[i] : '']));
     const missing = Object.keys(dispositionErrors(form));
     const referral = mask & 3;
-    const action = mask & 28;
-    expect(missing.length === 0).toBe(
-      (referral === 0 || referral === 3) && (action === 0 || action === 28)
-    );
+    expect(missing.length === 0).toBe(referral === 0 || referral === 3);
     for (const key of missing) expect(form[key]).toBe('');
   }
 });

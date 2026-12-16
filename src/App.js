@@ -304,6 +304,7 @@ function App() {
 
       {newRecordOpen && view === 'dashboard' && activeSection !== 'User Management' && activeSection !== 'Activity Log' && (
         <RecordForm draftKey={draftKey} sectionKey={sectionKey}
+          onDraftSaved={() => showToast('success', 'Draft saved', 'Open Add New Record in this tab to resume.')}
           assigned={parseSections(currentUser?.section)}
           onResume={section => { if (!isMc) setActiveSection(SECTION_LABELS[section]); }}
           isOpen={newRecordOpen}

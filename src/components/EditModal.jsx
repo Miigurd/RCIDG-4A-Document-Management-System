@@ -43,7 +43,7 @@ export default function EditModal({
     if (!editBaseline) return false;
     if (editForm.newFiles.length || editForm.removeFiles.length) return true;
     const norm = (v) => (v == null ? '' : String(v));
-    const fields = ['sectionCtrlNo', 'section', 'dateReceived', 'subjectText', 'fromValue', 'fromCustom',
+    const fields = ['section', 'dateReceived', 'subjectText', 'fromValue', 'fromCustom',
       'targetDate', 'targetDateMode', 'receivedBy', 'receivedByCustom', 'referredTo', 'dateReferred', 'dateReferredMode',
       'actionTaken', 'actionTakenCustom', 'concernedUnits', 'concernedUnitsCustom',
       'dateSent', 'dateSentMode'];
@@ -158,12 +158,7 @@ export default function EditModal({
             </label>
             <label>
               Section Ctrl No.
-              <input
-                data-modified={modified('sectionCtrlNo')}
-                value={editForm.sectionCtrlNo || ''}
-                placeholder={editBaseline?.sectionCtrlNo || ''}
-                onChange={event => handleEditFieldChange('sectionCtrlNo', event.target.value)}
-              />
+              <input data-modified={modified('sectionCtrlNo')} value={editForm.sectionCtrlNo || ''} readOnly />
             </label>
 
             <label>

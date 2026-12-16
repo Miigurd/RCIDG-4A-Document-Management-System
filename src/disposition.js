@@ -1,14 +1,7 @@
-const groups = [
-  ['referredTo', 'dateReferred'],
-  ['actionTaken', 'concernedUnits', 'dateSent'],
-];
-
 const filled = value => Boolean(value?.trim());
 
 function requiredFields(form) {
-  const isDrafted = form.actionTaken?.trim().toUpperCase() === 'DRAFTED';
-  const fields = groups.filter(group => group.some(key => filled(form[key]))).flat()
-    .filter(key => !isDrafted || (key !== 'dateSent' && key !== 'concernedUnits'));
+  const fields = filled(form.referredTo) || filled(form.dateReferred) ? ['referredTo', 'dateReferred'] : [];
   for (const key of ['actionTaken', 'concernedUnits']) {
     if (form[key] === 'User Input') fields.push(key + 'Custom');
   }

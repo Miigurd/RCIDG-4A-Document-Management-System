@@ -816,8 +816,7 @@ describe('Records Management', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
     expect(within(dialog).getByRole('heading', { name: 'Add New Record' })).toHaveFocus();
     expect(within(dialog).getByLabelText('MC Ctrl No.')).toHaveAttribute('readonly');
-    expect(within(dialog).getByLabelText('Section Ctrl No.')).toBeEnabled();
-    expect(within(dialog).getByLabelText('Section Ctrl No.')).not.toHaveAttribute('readonly');
+    expect(within(dialog).getByLabelText('Section Ctrl No.')).toHaveAttribute('readonly');
     await userEvent.keyboard('{Escape}');
 
     expect(screen.queryByRole('dialog', { name: 'Add New Record' })).not.toBeInTheDocument();
@@ -1102,7 +1101,6 @@ describe('Form Validation', () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: /new record/i }));
     const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
-    fireEvent.change(form.getByLabelText('Section Ctrl No.'), { target: { value: 'INVES-MANUAL' } });
     fireEvent.change(form.getByLabelText(/^date received$/i), { target: { value: '2026-02-18' } });
     fireEvent.change(form.getByLabelText('Target Date'), { target: { value: '2026-02-19' } });
     await userEvent.upload(form.getByLabelText('Add New File'), [
@@ -1113,12 +1111,10 @@ describe('Form Validation', () => {
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) })));
     const [, options] = fetch.mock.calls.find(([url, opts]) => url === '/records' && opts.method === 'POST');
     expect(options.body.getAll('file').map(file => file.name)).toEqual(['memo.pdf', 'annex.docx']);
-    expect(JSON.parse(options.body.get('record'))).toMatchObject({
-      subjectText: '', sectionCtrlNo: 'INVES-MANUAL',
-    });
+    expect(JSON.parse(options.body.get('record')).subjectText).toBe('');
   });
 
-  test.each(['Add New Record', 'Edit Record'])('%s requires linked disposition fields and accepts clearing both groups', async title => {
+  test.each(['Add New Record', 'Edit Record'])('%s requires paired referrals and allows independent action fields', async title => {
     const editing = title === 'Edit Record';
     const record = {
       id: 12, section: 'INVES', mcCtrlNo: 'MC-DEPENDENT', dateReceived: '2026-02-18',
@@ -1143,6 +1139,9 @@ describe('Form Validation', () => {
     const units = form.getByLabelText('Concerned Units');
     const referralGroup = form.getByRole('group', { name: 'Referral' });
     const actionGroup = form.getByRole('group', { name: 'Action' });
+    expect(form.getByLabelText('Section Ctrl No.')).toHaveAttribute('readonly');
+    expect(referral.options[0].text).toBe('Select a unit');
+    expect(units.options[0].text).toBe('Select a unit');
     expect(referralGroup).toContainElement(referral);
     expect(referralGroup).toContainElement(form.getByLabelText('Date Referred'));
     for (const field of [action, units, sent]) expect(actionGroup).toContainElement(field);
@@ -1163,23 +1162,19 @@ describe('Form Validation', () => {
     expect(form.getByLabelText('Date Referred')).toHaveFocus();
     change('Date Referred', 'Today');
     change('Action Taken', 'FILED');
-    expect(units).toBeRequired();
-    expect(sent).toBeRequired();
-    await userEvent.click(save);
-    expect(units).toBeInvalid();
-    expect(sent).toBeInvalid();
+    expect(units).not.toBeRequired();
+    expect(sent).not.toBeRequired();
     change('Concerned Units', 'IND');
     change('Date Sent', '2026-02-19');
     change('Action Taken', '');
-    await userEvent.click(save);
-    expect(action).toHaveFocus();
+    expect(action).not.toBeRequired();
     change('Action Taken', 'User Input');
     change('Action Taken (Custom)', '  ');
     await userEvent.click(save);
     expect(form.getByLabelText('Action Taken (Custom)')).toHaveFocus();
     change('Action Taken', '');
     change('Concerned Units', '');
-    expect(action).toBeRequired();
+    expect(action).not.toBeRequired();
     change('Date Sent', '');
     change('Referred to', '');
     change('Date Referred', '');
@@ -1199,6 +1194,22 @@ describe('Form Validation', () => {
     expect(within(dialog).getByLabelText(/^date received$/i)).toHaveFocus();
   });
 
+  test('Save Draft closes without posting and offers to resume the fields in this tab', async () => {
+    render(<App />);
+    const open = screen.getByRole('button', { name: /new record/i });
+    fireEvent.click(open);
+    fireEvent.change(screen.getByLabelText('Subject'), { target: { value: 'Unfinished memo' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Draft' }));
+    expect(screen.queryByRole('dialog', { name: 'Add New Record' })).toBeNull();
+    expect(fetch.mock.calls.some(([url, opts]) => url === '/records' && opts.method === 'POST')).toBe(false);
+    fireEvent.click(open);
+    fireEvent.click(screen.getByText('Resume Draft'));
+    expect(screen.getByLabelText('Subject')).toHaveValue('Unfinished memo');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByText('Discard Changes'));
+  });
+
   test('keeps a new draft when discard is declined and resets it after confirmation', async () => {
     render(<App />);
     const open = screen.getByRole('button', { name: /new record/i });
@@ -1207,7 +1218,7 @@ describe('Form Validation', () => {
     const subject = within(dialog).getByLabelText('Subject', { exact: true });
     await userEvent.type(subject, 'Draft subject');
     await userEvent.click(within(dialog).getByRole('button', { name: 'Close Add New Record' }));
-    const warning = screen.getByRole('alertdialog', { name: 'Discard unsaved changes?' });
+    const warning = screen.getByRole('alertdialog', { name: 'Save a draft before closing?' });
     const keepEditing = within(warning).getByRole('button', { name: 'Keep Editing' });
     expect(keepEditing).toHaveFocus();
     await userEvent.click(keepEditing);

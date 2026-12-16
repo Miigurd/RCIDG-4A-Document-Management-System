@@ -3,14 +3,19 @@ import { isCalendarDate } from '../utils';
 import DateField from './DateField';
 import DispositionFields from './DispositionFields';
 import RecordAttachments from './RecordAttachments';
+
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SECTIONS, SECTION_LABELS, RECEIVED_BY, DEFAULT_FROM, getFromOptions } from '../constants';
 import { useFirstInvalidField } from '../hooks/useFirstInvalidField';
 import RecordConfirmDialog from './RecordConfirmDialog';
 
+function storeDraft(key, { newFiles, mcCtrlNo, sectionCtrlNo, ...fields }) {
+  sessionStorage.setItem(key, JSON.stringify({ ...fields, reattach: newFiles.length }));
+}
+
 export default function RecordForm({
   isOpen, draftKey, sectionKey, assigned, onResume,
-  onClose,
+  onClose, onDraftSaved,
   isMc,
   recordForm, setRecordForm,
   recordDefaults, resetRecordForm,
@@ -63,10 +68,7 @@ export default function RecordForm({
     if (!isOpen || draft) return;
     try {
       if (!dirty) sessionStorage.removeItem(draftKey);
-      else {
-        const { newFiles, mcCtrlNo, sectionCtrlNo, ...fields } = recordForm;
-        sessionStorage.setItem(draftKey, JSON.stringify({ ...fields, reattach: newFiles.length }));
-      }
+      else storeDraft(draftKey, recordForm);
     } catch { setNotice('Draft storage unavailable. Keep this tab open until you save.'); }
   }, [recordForm, draft, draftKey, dirty, isOpen]);
 
@@ -89,6 +91,20 @@ export default function RecordForm({
     clearDraft();
     setConfirmDiscard(false);
     resetRecordForm();
+    onClose();
+  };
+
+  const saveDraft = () => {
+    try {
+      storeDraft(draftKey, recordForm);
+    } catch {
+      setConfirmDiscard(false);
+      setNotice('Could not save the draft. Keep this tab open and try again.');
+      form.current.scrollTop = 0;
+      return;
+    }
+    resetRecordForm();
+    onDraftSaved();
     onClose();
   };
 
@@ -195,12 +211,7 @@ export default function RecordForm({
             </label>
             <label>
               Section Ctrl No.
-              <input
-                type="text"
-                value={recordForm.sectionCtrlNoOverride ?? recordForm.sectionCtrlNo}
-                placeholder={recordForm.sectionCtrlNo || 'Assigned automatically'}
-                onChange={event => handleFieldChange('sectionCtrlNoOverride', event.target.value)}
-              />
+              <input type="text" value={recordForm.sectionCtrlNo} readOnly className={getFieldClass('sectionCtrlNo')} />
             </label>
 
             <label className="modal__span">
@@ -349,7 +360,10 @@ export default function RecordForm({
         />
       )}
       {confirmDiscard && (
-        <RecordConfirmDialog onKeepEditing={() => setConfirmDiscard(false)} onConfirm={discardForm} />
+        <RecordConfirmDialog title="Save a draft before closing?"
+          description={'Resume your draft in this tab from Add New Record before signing out.' +
+            (recordForm.newFiles.length ? ' Files are not saved. Please attach them again when you resume.' : '')}
+          onSaveDraft={saveDraft} onKeepEditing={() => setConfirmDiscard(false)} onConfirm={discardForm} />
       )}
     </div>
   );
