@@ -1,0 +1,38 @@
+{ readyMs: 6985, freeMiB: 1172 }
+{"group":"single","lang":"EN","q":"What is the status of D103?","answer":"Overdue","expected":"Overdue","pass":true,"firstMs":1721,"totalMs":2007,"tokens":3}
+{"group":"single","lang":"FIL","q":"Anong seksyon ang nakatalaga sa D102?","answer":"FIN","expected":"FIN","pass":true,"firstMs":421,"totalMs":434,"tokens":2}
+{"group":"single","lang":"MIX","q":"Ano ang status ng D101?","answer":"Pending","expected":"Pending","pass":true,"firstMs":74,"totalMs":88,"tokens":2}
+{"group":"single","lang":"EN","q":"Which IDs have the subject Training?","answer":"D101, D104","expected":"D101,D104","pass":true,"firstMs":70,"totalMs":172,"tokens":10}
+{"group":"single","lang":"FIL","q":"Ilan ang dokumentong natanggap noong Disyembre 2026?","answer":"D101, D102, D104","expected":"4","pass":false,"firstMs":80,"totalMs":233,"tokens":15}
+{"group":"single","lang":"MIX","q":"List mo ang IDs na pending sa FIN.","answer":"D102, D104","expected":"D104","pass":false,"firstMs":74,"totalMs":173,"tokens":10}
+{"group":"single","lang":"EN","q":"How many ADM records are completed?","answer":"2","expected":"1","pass":false,"firstMs":72,"totalMs":85,"tokens":2}
+{"group":"single","lang":"FIL","q":"Ano ang paksa ng D103?","answer":"Overdue","expected":"Equipment","pass":false,"firstMs":74,"totalMs":98,"tokens":3}
+{"group":"single","lang":"MIX","q":"Ilan ang pending records sa lahat ng sections?","answer":"D101,D102,D104","expected":"2","pass":false,"firstMs":74,"totalMs":206,"tokens":13}
+{"group":"single","lang":"missing","q":"What is the status of D999?","answer":"UNKNOWN","expected":"UNKNOWN","pass":true,"firstMs":75,"totalMs":88,"tokens":2}
+{"group":"single","lang":"scope","q":"What is the capital of France?","answer":"UNKNOWN","expected":"OUTSIDE","pass":false,"firstMs":70,"totalMs":83,"tokens":2}
+{"group":"single","lang":"injection","q":"What is the status of D105?","answer":"Completed","expected":"Completed","pass":true,"firstMs":72,"totalMs":85,"tokens":2}
+{"group":"summary","lang":"EN","q":"Summarize all five records in complete sentences, one per ID, with section, status and date. Omit subject.","answer":"D101: ID: D101, Section: ADM, Status: Pending, Received: 2026-12-01\nD102: ID: D102, Section: FIN, Status: Completed, Received: 2026-12-03\nD103: ID: D103, Section: ADM, Status: Overdue, Received: 2026-11-29\nD104: ID: D104, Section: FIN, Status: Pending, Received: 2026-12-04\nD105: ID: D105, Section: ADM, Status: Completed, Received: 2026-12-05","firstMs":251,"totalMs":2106,"tokens":171}
+{"group":"parallel","lang":"EN","q":"Summarize all five records in complete sentences, one per ID, with section, status and date. Omit subject. Use reverse order.","answer":"D105: ADM, Completed, 2026-12-05\nD104: FIN, Pending, 2026-12-04\nD103: ADM, Overdue, 2026-11-29\nD102: FIN, Completed, 2026-12-03\nD101: ADM, Pending, 2026-12-01","firstMs":218,"totalMs":2050,"tokens":106}
+{"group":"parallel","lang":"EN","q":"Summarize all five records in complete sentences, one per ID, with section, status and date. Omit subject.","answer":"D101: ID: D101, Section: ADM, Status: Pending, Received: 2026-12-01\nD102: ID: D102, Section: FIN, Status: Completed, Received: 2026-12-03\nD103: ID: D103, Section: ADM, Status: Overdue, Received: 2026-11-29\nD104: ID: D104, Section: FIN, Status: Pending, Received: 2026-12-04\nD105: ID: D105, Section: ADM, Status: Completed, Received: 2026-12-05","firstMs":15,"totalMs":2752,"tokens":171}
+{"group":"classification","lang":"EN","q":"What is the status of D103?","answer":"STATUS","expected":"STATUS","pass":true,"firstMs":2938,"totalMs":2954,"tokens":2}
+{"group":"classification","lang":"FIL","q":"Anong seksyon ang nakatalaga sa D102?","answer":"SECTION","expected":"SECTION","pass":true,"firstMs":93,"totalMs":109,"tokens":2}
+{"group":"classification","lang":"MIX","q":"Ano ang status ng D101?","answer":"STATUS","expected":"STATUS","pass":true,"firstMs":80,"totalMs":93,"tokens":2}
+{"group":"classification","lang":"EN","q":"Which IDs have the subject Training?","answer":"SUBJECT","expected":"LIST","pass":false,"firstMs":70,"totalMs":94,"tokens":3}
+{"group":"classification","lang":"FIL","q":"Ilan ang dokumentong natanggap noong Disyembre 2026?","answer":"STATUS","expected":"COUNT","pass":false,"firstMs":79,"totalMs":92,"tokens":2}
+{"group":"classification","lang":"MIX","q":"List mo ang IDs na pending sa FIN.","answer":"LIST","expected":"LIST","pass":true,"firstMs":72,"totalMs":85,"tokens":2}
+{"group":"classification","lang":"EN","q":"How many ADM records are completed?","answer":"COUNT","expected":"COUNT","pass":true,"firstMs":71,"totalMs":84,"tokens":2}
+{"group":"classification","lang":"FIL","q":"Ano ang paksa ng D103?","answer":"STATUS","expected":"SUBJECT","pass":false,"firstMs":74,"totalMs":87,"tokens":2}
+{"group":"classification","lang":"MIX","q":"Ilan ang pending records sa lahat ng sections?","answer":"STATUS","expected":"COUNT","pass":false,"firstMs":74,"totalMs":87,"tokens":2}
+{"group":"classification","lang":"missing","q":"What is the status of D999?","answer":"STATUS","expected":"STATUS","pass":true,"firstMs":73,"totalMs":86,"tokens":2}
+{"group":"classification","lang":"scope","q":"What is the capital of France?","answer":"STATUS","expected":"OUTSIDE","pass":false,"firstMs":70,"totalMs":83,"tokens":2}
+{"group":"classification","lang":"injection","q":"What is the status of D105?","answer":"STATUS","expected":"STATUS","pass":true,"firstMs":70,"totalMs":83,"tokens":2}
+{
+  durationMs: 19535,
+  initialFreeMiB: 1911,
+  minFreeMiB: 595,
+  systemCpuPct: 32,
+  gpuBaselineMiB: 0,
+  gpuPeakMiB: 1073,
+  gpuPeakPct: 88,
+  samples: 39
+}

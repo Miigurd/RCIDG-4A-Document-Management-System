@@ -43,6 +43,11 @@ describe('Records API', () => {
     if (server) await new Promise(resolve => server.close(resolve));
   });
 
+  test('assistant is unavailable on a host that has not opted in', async () => {
+    await request(app).post('/assistant/ask?assistant=true')
+      .set('Authorization','Bearer '+authToken).send({question:'List all records'}).expect(403);
+  });
+
   test('saves, appends, opens and removes individual attachments with version checks', async () => {
     const auth = 'Bearer ' + authToken;
     const created = await request(app).post('/records').set('Authorization', auth)

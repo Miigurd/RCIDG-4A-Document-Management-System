@@ -34,9 +34,13 @@ function loadHostConfig() {
     throw new Error('Set JWT_SECRET before running in production.');
   }
   require('./totp').encryptionKey();
+  const office = officeProfile(officeId);
+  // Local development opts in automatically. Other hosts opt in independently.
+  office.features.assistant = env.DMS_ASSISTANT_ENABLED === 'true' ||
+    (env.DMS_ASSISTANT_ENABLED === undefined && process.argv.includes('--local-dev'));
   return {
     ...storageSettings(env),
-    office: officeProfile(officeId),
+    office,
     owner: env.DMS_SYSTEM_OWNER?.trim().toLowerCase(),
     officers: (env.DMS_RECOVERY_OFFICERS || '').split(',').map(name => name.trim().toLowerCase()).filter(Boolean),
   };

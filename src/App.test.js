@@ -42,6 +42,20 @@ beforeEach(() => {
 });
 
 describe('App Component - Initial Render', () => {
+  test.each([true, false])('assistant follows the office flag %s and clears on session expiry', async assistant => {
+    storeSession();
+    const office = {displayName: 'Pilot', features: {assistant}};
+    fetchOffice.mockResolvedValue({ok:true, json: async () => office});
+    render(<App />);
+    expect(await screen.findByRole('heading', {name:'Pilot'})).toBeInTheDocument();
+    const button = screen.queryByRole('button', {name:'DMS Assistant'});
+    expect(Boolean(button)).toBe(assistant);
+    if (!assistant) return;
+    fireEvent.click(button);
+    expect(screen.getByRole('dialog', {name:'Ask about records'})).toBeInTheDocument();
+    fireEvent(window, new CustomEvent('dms-session-expired', {detail:tabSession.token}));
+    expect(screen.queryByRole('button', {name:'DMS Assistant'})).toBeNull();
+  });
   test('shows the office name supplied by the host', async () => {
     fetchOffice.mockResolvedValue({ ok: true, json: async () => ({ displayName: 'PCIDT - BATANGAS' }) });
     render(<App />);

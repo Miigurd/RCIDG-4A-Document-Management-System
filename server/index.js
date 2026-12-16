@@ -689,8 +689,8 @@ app.post('/records', authMiddleware, denyViewer, upload.array('file'), withRecor
   res.json(recordWithRemarks);
 }));
 
-async function visibleRecords(req) {
-  const { section, startDate, endDate, actionTaken, search } = req.query;
+async function visibleRecords(req, query = req.query) {
+  const { section, startDate, endDate, actionTaken, search } = query;
   const filters = {};
   if (req.user.role === 'SECTION') {
     const allowed = req.user.sections;
@@ -709,6 +709,15 @@ async function visibleRecords(req) {
         String(value ?? '').toLowerCase().includes(term));
   });
 }
+
+app.post('/assistant/ask', authMiddleware, requireOfficeFeature(config.office, 'assistant'),
+  requireRole(['MC', 'SECTION', 'VIEWER']),
+  asyncHandler(require('./lib/assistant').createHandler({
+    read: req => visibleRecords(req, {}),
+    sections: Object.keys(DEFAULT_FROM),
+    audit: (user, outcome) => db.securityTransaction(q =>
+      security.audit(q, user.username, 'DMS Assistant', outcome)),
+  })));
 
 app.get('/records/stats', authMiddleware, asyncHandler(async (req, res) => {
   const rows = await visibleRecords(req);

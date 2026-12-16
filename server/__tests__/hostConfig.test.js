@@ -38,7 +38,7 @@ test.each([
   process.env.DMS_OFFICE_ID = officeId;
   try {
     expect(loadHostConfig().office).toEqual({
-      officeId, displayName, features: { regionalLetterhead: officeId === 'hq', excelExport: true },
+      officeId, displayName, features: { regionalLetterhead: officeId === 'hq', excelExport: true, assistant: false },
     });
     process.env.DMS_OFFICE_ID = 'unknown';
     expect(loadHostConfig).toThrow(/DMS_OFFICE_ID/);

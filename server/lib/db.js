@@ -355,8 +355,17 @@ async function migratePsmuSection() {
   }
 }
 
+// Waiting SQLite writers can occupy every libuv worker, blocking the holder's COMMIT.
+let sqliteSecurityQueue = Promise.resolve();
+function securityTransaction(work) {
+  if (!isSqlite) return runSecurityTransaction(work);
+  const result = sqliteSecurityQueue.then(() => runSecurityTransaction(work));
+  sqliteSecurityQueue = result.then(() => {}, () => {});
+  return result;
+}
+
 // A dedicated connection keeps unrelated requests outside this transaction.
-async function securityTransaction(work) {
+async function runSecurityTransaction(work) {
   const conn = isSqlite ? new sqlite3.Database(sqlitePath) : await pgPool.connect();
   if (isSqlite) conn.configure('busyTimeout', 10000);
   async function query(sql, values = []) {
@@ -444,11 +453,11 @@ async function getHighestActualSequenceForCounter({ scope, section, dateReceived
   }
 
   if (scope === 'MC') {
-    const result = await pgPool.query('SELECT "mcCtrlNo" AS "ctrlNo" FROM records WHERE "dateReceived" = $1;', [dateReceived]);
+    const result = await pgPool.query('SELECT mcCtrlNo AS "ctrlNo" FROM records WHERE dateReceived = $1;', [dateReceived]);
     return result.rows.reduce((max, r) => Math.max(max, extract(r.ctrlNo)), 0);
   }
   const result = await pgPool.query(
-    'SELECT "sectionCtrlNo" AS "ctrlNo" FROM records WHERE section = $1 AND "dateReceived" = $2;',
+    'SELECT sectionCtrlNo AS "ctrlNo" FROM records WHERE section = $1 AND dateReceived = $2;',
     [section, dateReceived]
   );
   return result.rows.reduce((max, r) => Math.max(max, extract(r.ctrlNo)), 0);
@@ -588,7 +597,7 @@ async function getNextCounter({ scope, section, dateReceived }) {
   // Verify counter accuracy by checking actual records
   if (existing && !dateChanged && section && dateReceived) {
     const recordsResult = await pgPool.query(
-      'SELECT "mcCtrlNo", "sectionCtrlNo" FROM records WHERE section = $1 AND "dateReceived" = $2;',
+      'SELECT mcCtrlNo AS "mcCtrlNo", sectionCtrlNo AS "sectionCtrlNo" FROM records WHERE section = $1 AND dateReceived = $2;',
       [section, dateReceived]
     );
     
@@ -607,9 +616,9 @@ async function getNextCounter({ scope, section, dateReceived }) {
     
     // If counter is higher than actual records, reset it
     if (existing.currentnumber > highestActual) {
-      await pgPool.query('UPDATE counters SET "currentNumber" = $1 WHERE id = $2;', [highestActual, existing.id]);
+      await pgPool.query('UPDATE counters SET currentNumber = $1 WHERE id = $2;', [highestActual, existing.id]);
       const next = highestActual + 1;
-      await pgPool.query('UPDATE counters SET "currentNumber" = $1, "lastDateUsed" = $2 WHERE id = $3;', [
+      await pgPool.query('UPDATE counters SET currentNumber = $1, lastDateUsed = $2 WHERE id = $3;', [
         next,
         dateReceived || existing.lastdateused,
         existing.id,
@@ -974,7 +983,7 @@ async function resetCountersForSection(section, dateReceived) {
     );
   } else {
     const result = await pgPool.query(
-      'SELECT "mcCtrlNo", "sectionCtrlNo" FROM records WHERE section = $1 AND "dateReceived" = $2 ORDER BY id DESC;',
+      'SELECT mcCtrlNo AS "mcCtrlNo", sectionCtrlNo AS "sectionCtrlNo" FROM records WHERE section = $1 AND dateReceived = $2 ORDER BY id DESC;',
       [section, dateReceived]
     );
     records = result.rows;
@@ -1027,11 +1036,11 @@ async function resetCountersForSection(section, dateReceived) {
     );
   } else {
     await pgPool.query(
-      'UPDATE counters SET "currentNumber" = $1 WHERE scope = $2 AND section IS NULL;',
+      'UPDATE counters SET currentNumber = $1 WHERE scope = $2 AND section IS NULL;',
       [highestMC, 'MC']
     );
     await pgPool.query(
-      'UPDATE counters SET "currentNumber" = $1 WHERE scope = $2 AND section = $3;',
+      'UPDATE counters SET currentNumber = $1 WHERE scope = $2 AND section = $3;',
       [highestSection, 'SECTION', section]
     );
   }
@@ -1048,7 +1057,7 @@ async function validateControlNumbers(section, dateReceived) {
     );
   } else {
     const result = await pgPool.query(
-      'SELECT id, "mcCtrlNo", "sectionCtrlNo" FROM records WHERE section = $1 AND "dateReceived" = $2 ORDER BY id;',
+      'SELECT id, mcCtrlNo AS "mcCtrlNo", sectionCtrlNo AS "sectionCtrlNo" FROM records WHERE section = $1 AND dateReceived = $2 ORDER BY id;',
       [section, dateReceived]
     );
     records = result.rows;
@@ -1242,15 +1251,15 @@ async function getAuditLogsForRecord(recordId) {
     );
   }
   const result = await pgPool.query(
-    "SELECT al.id, al.\"recordId\", al.action, al.\"fieldName\", al.\"oldValue\", al.\"newValue\", " +
-      "al.\"performedBy\", al.\"performedAt\", " +
+    "SELECT al.id, al.recordId AS \"recordId\", al.action, al.fieldName AS \"fieldName\", al.oldValue AS \"oldValue\", al.newValue AS \"newValue\", " +
+      "al.performedBy AS \"performedBy\", al.performedAt AS \"performedAt\", " +
       "COALESCE(al.section, r.section) AS section, " +
-      "COALESCE(al.\"sectionCtrlNo\", r.\"sectionCtrlNo\") AS \"sectionCtrlNo\", " +
-      "COALESCE(al.\"mcCtrlNo\", r.\"mcCtrlNo\") AS \"mcCtrlNo\" " +
+      "COALESCE(al.\"sectionCtrlNo\", r.sectionCtrlNo) AS \"sectionCtrlNo\", " +
+      "COALESCE(al.\"mcCtrlNo\", r.mcCtrlNo) AS \"mcCtrlNo\" " +
       "FROM audit_logs al " +
-      "LEFT JOIN records r ON r.id = al.\"recordId\" " +
-      "WHERE al.\"recordId\" = $1 AND al.action IS NOT NULL AND BTRIM(al.action) <> '' " +
-      "ORDER BY al.\"performedAt\" DESC;",
+      "LEFT JOIN records r ON r.id = al.recordId " +
+      "WHERE al.recordId = $1 AND al.action IS NOT NULL AND BTRIM(al.action) <> '' " +
+      "ORDER BY al.performedAt DESC;",
     [recordId]
   );
   return result.rows;
@@ -1272,15 +1281,15 @@ async function getAllAuditLogs(limit = 100, offset = 0) {
     );
   }
   const result = await pgPool.query(
-    "SELECT al.id, al.\"recordId\", al.action, al.\"fieldName\", al.\"oldValue\", al.\"newValue\", " +
-      "al.\"performedBy\", al.\"performedAt\", " +
+    "SELECT al.id, al.recordId AS \"recordId\", al.action, al.fieldName AS \"fieldName\", al.oldValue AS \"oldValue\", al.newValue AS \"newValue\", " +
+      "al.performedBy AS \"performedBy\", al.performedAt AS \"performedAt\", " +
       "COALESCE(al.section, r.section) AS section, " +
-      "COALESCE(al.\"sectionCtrlNo\", r.\"sectionCtrlNo\") AS \"sectionCtrlNo\", " +
-      "COALESCE(al.\"mcCtrlNo\", r.\"mcCtrlNo\") AS \"mcCtrlNo\" " +
+      "COALESCE(al.\"sectionCtrlNo\", r.sectionCtrlNo) AS \"sectionCtrlNo\", " +
+      "COALESCE(al.\"mcCtrlNo\", r.mcCtrlNo) AS \"mcCtrlNo\" " +
       "FROM audit_logs al " +
-      "LEFT JOIN records r ON r.id = al.\"recordId\" " +
+      "LEFT JOIN records r ON r.id = al.recordId " +
       "WHERE al.action IS NOT NULL AND BTRIM(al.action) <> '' " +
-      "ORDER BY al.\"performedAt\" DESC LIMIT $1 OFFSET $2;",
+      "ORDER BY al.performedAt DESC LIMIT $1 OFFSET $2;",
     [limit, offset]
   );
   return result.rows;

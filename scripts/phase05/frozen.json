@@ -1,0 +1,9 @@
+{
+  "engine.cjs": "18bc3f1a27c91e7060fa5bbdf6c9368d2bcc507add0c24890760981d675dca88",
+  "language.cjs": "800e8841cf5912ea6c01e3cd9aa64bfc8667609c92b74645a76a3f64cee81b0e",
+  "calendar.cjs": "6c707557f528e68f91b36a41a13a57facb5d13fe68ccc719b24a03e2fc68754c",
+  "benchmark.cjs": "931f8a805a699bc585ae86d3a457f0cfda77b6ea43c06c684095ef2f47aa4612",
+  "../phase01-cases.cjs": "77fc37e62982bf0199465ffc5a99d313744271fa68b477e1841c33ceba15df70",
+  "../phase03/questions.cjs": "6345279a9b6fc8b255c4a93f7bd12f5d76527df45f68f9ecb121c588785e1a57",
+  "../phase04/unseen.cjs": "ea9f3ec60cdb91ff9f8200929ed1a8859146d45428ccea3373fda186c961a4b0"
+}

@@ -18,6 +18,7 @@ import EditModal from './components/EditModal';
 import ActivityLog from './components/ActivityLog';
 import ExpandedTableModal from './components/ExpandedTableModal';
 import ToastContainer from './components/ToastContainer';
+import DmsAssistant from './components/DmsAssistant';
 import UserManagement from './components/UserManagement';
 import ExportSignatoriesModal from './components/ExportSignatoriesModal';
 
@@ -365,6 +366,11 @@ function App() {
         isSaving={isSaving}
       />
 
+      {view === 'dashboard' && currentUser && authToken && office?.features?.assistant &&
+        ['MC', 'VIEWER', 'SECTION'].includes(currentUser.role) && (
+          <DmsAssistant key={accountKey + ':' + currentUser.role + ':' + currentUser.section}
+            authToken={authToken} user={currentUser} />
+        )}
       <ToastContainer toasts={toasts} dismissToast={dismissToast} />
     </div>
   );

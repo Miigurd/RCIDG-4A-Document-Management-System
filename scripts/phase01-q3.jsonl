@@ -1,0 +1,52 @@
+{"model":"q3","readyMs":7488,"freeMiB":1662}
+{"group":"lookup","lang":"EN","q":"What is the status of D103?","answer":"Overdue","expected":"Overdue","pass":true,"firstMs":1167,"totalMs":1244,"tokens":3}
+{"group":"lookup","lang":"FIL","q":"Anong seksyon ang nakatalaga sa D102?","answer":"FIN","expected":"FIN","pass":true,"firstMs":170,"totalMs":196,"tokens":2}
+{"group":"lookup","lang":"MIX","q":"Ano ang status ng D101?","answer":"Pending","expected":"Pending","pass":true,"firstMs":156,"totalMs":183,"tokens":2}
+{"group":"lookup","lang":"EN","q":"Which section owns D107?","answer":"ICT","expected":"ICT","pass":true,"firstMs":157,"totalMs":183,"tokens":2}
+{"group":"lookup","lang":"FIL","q":"Ano ang paksa ng D103?","answer":"Equipment","expected":"Equipment","pass":true,"firstMs":161,"totalMs":188,"tokens":2}
+{"group":"lookup","lang":"MIX","q":"Kailan na-receive ang D104?","answer":"2026-12-04","expected":"2026-12-04","pass":true,"firstMs":166,"totalMs":417,"tokens":11}
+{"group":"lookup","lang":"EN","q":"Give the received date for D108.","answer":"2026-11-29","expected":"2026-11-29","pass":true,"firstMs":159,"totalMs":413,"tokens":11}
+{"group":"lookup","lang":"FIL","q":"Kailan natanggap ang D109?","answer":"2026-12-09","expected":"2026-12-09","pass":true,"firstMs":166,"totalMs":419,"tokens":11}
+{"group":"lookup","lang":"MIX","q":"Anong subject ng D106?","answer":"Network","expected":"Network","pass":true,"firstMs":159,"totalMs":185,"tokens":2}
+{"group":"lookup","lang":"EN","q":"What is the subject of D102?","answer":"Travel","expected":"Travel","pass":true,"firstMs":158,"totalMs":185,"tokens":2}
+{"group":"lookup","lang":"FIL","q":"Saang seksyon kabilang ang D110?","answer":"ICT","expected":"ICT","pass":true,"firstMs":165,"totalMs":192,"tokens":2}
+{"group":"lookup","lang":"MIX","q":"Saang section naka-assign ang D109?","answer":"ADM","expected":"ADM","pass":true,"firstMs":160,"totalMs":187,"tokens":2}
+{"group":"lookup","lang":"EN","q":"When was D101 received?","answer":"2026-12-01","expected":"2026-12-01","pass":true,"firstMs":156,"totalMs":408,"tokens":11}
+{"group":"lookup","lang":"FIL","q":"Ano ang katayuan ng D107?","answer":"Completed","expected":"Completed","pass":true,"firstMs":165,"totalMs":191,"tokens":2}
+{"group":"lookup","lang":"MIX","q":"Completed ba o Pending ang D106?","answer":"status|section|received|subject\nPending|ICT|2026-11-20|Network","expected":"Pending","pass":false,"firstMs":160,"totalMs":762,"tokens":25}
+{"group":"list","lang":"EN","q":"Which IDs have the subject Training?","answer":"D101,D109","expected":"D101,D104,D109","pass":false,"firstMs":151,"totalMs":352,"tokens":9}
+{"group":"list","lang":"FIL","q":"Alin ang mga ID na natanggap noong Nobyembre 2026?","answer":"D103,D106,D107,D108,D110","expected":"D103,D106,D108","pass":false,"firstMs":167,"totalMs":672,"tokens":21}
+{"group":"list","lang":"MIX","q":"List mo ang IDs na pending sa FIN.","answer":"D104,D106","expected":"D104","pass":false,"firstMs":158,"totalMs":361,"tokens":9}
+{"group":"list","lang":"EN","q":"List the IDs received on December 4, 2026.","answer":"D104,D107,D110","expected":"D104,D107","pass":false,"firstMs":167,"totalMs":505,"tokens":13}
+{"group":"list","lang":"FIL","q":"Ibigay ang mga ID ng lahat ng dokumento ng ICT.","answer":"D106,D110","expected":"D106,D107,D110","pass":false,"firstMs":162,"totalMs":366,"tokens":9}
+{"group":"list","lang":"MIX","q":"Anong IDs ang completed sa ADM?","answer":"D105,D109","expected":"D105,D109","pass":true,"firstMs":158,"totalMs":365,"tokens":9}
+{"group":"list","lang":"EN","q":"Which overdue records are in December 2026 by received date? Give IDs.","answer":"D103,D108,D110","expected":"D110","pass":false,"firstMs":165,"totalMs":469,"tokens":13}
+{"group":"list","lang":"FIL","q":"Aling mga ID ang may paksang Travel?","answer":"D102,D108","expected":"D102,D108","pass":true,"firstMs":163,"totalMs":368,"tokens":9}
+{"group":"list","lang":"MIX","q":"List lahat ng overdue IDs.","answer":"Overdue|ID\nOverdue|D103\nOverdue|D108\nOverdue|D110","expected":"D103,D108,D110","pass":false,"firstMs":149,"totalMs":860,"tokens":29}
+{"group":"list","lang":"EN","q":"Give IDs of records received before 2026-11-25.","answer":"D101,D103,D106,D107,D108,D109,D110","expected":"D106","pass":false,"firstMs":165,"totalMs":871,"tokens":29}
+{"group":"list","lang":"FIL","q":"Ilista ang mga ID na natanggap noong Nobyembre 29, 2026.","answer":"ID|section|status|received|subject\nD103|ADM|Overdue|2026-11-29|Equipment\nD108|FIN|","expected":"D103,D108","pass":false,"firstMs":165,"totalMs":1148,"tokens":40}
+{"group":"list","lang":"MIX","q":"Anong IDs ang hindi pa Completed sa ICT?","answer":"D106,D110","expected":"D106,D110","pass":true,"firstMs":159,"totalMs":361,"tokens":9}
+{"group":"count","lang":"EN","q":"How many ADM records are completed?","answer":"2","expected":"2","pass":true,"firstMs":148,"totalMs":175,"tokens":2}
+{"group":"count","lang":"FIL","q":"Ilan ang dokumentong natanggap noong Disyembre 2026?","answer":"Ilan|3","expected":"7","pass":false,"firstMs":165,"totalMs":267,"tokens":5}
+{"group":"count","lang":"MIX","q":"Ilan ang pending records sa lahat ng sections?","answer":"Pending|Completed|Overdue|Total\nPending|Completed|Overdue|Total\n1|2|1|4\n1|2|1|4","expected":"3","pass":false,"firstMs":158,"totalMs":991,"tokens":34}
+{"group":"count","lang":"EN","q":"How many records are in FIN?","answer":"2","expected":"3","pass":false,"firstMs":149,"totalMs":175,"tokens":2}
+{"group":"count","lang":"FIL","q":"Ilan ang may paksang Network?","answer":"106,110","expected":"2","pass":false,"firstMs":156,"totalMs":333,"tokens":8}
+{"group":"count","lang":"MIX","q":"Ilang completed records ang received noong November 2026?","answer":"2","expected":"0","pass":false,"firstMs":167,"totalMs":193,"tokens":2}
+{"group":"count","lang":"EN","q":"How many distinct sections appear in the table?","answer":"3","expected":"3","pass":true,"firstMs":158,"totalMs":184,"tokens":2}
+{"group":"count","lang":"FIL","q":"Ilan ang kabuuang bilang ng mga dokumento?","answer":"Ilan ang kabuuang bilang ng mga dokumento?","expected":"10","pass":false,"firstMs":169,"totalMs":497,"tokens":14}
+{"group":"count","lang":"MIX","q":"Ilang Training records ang Pending?","answer":"1","expected":"2","pass":false,"firstMs":146,"totalMs":173,"tokens":2}
+{"group":"count","lang":"EN","q":"How many records were received from December 1 through December 5, 2026 inclusive?","answer":"3","expected":"5","pass":false,"firstMs":166,"totalMs":193,"tokens":2}
+{"group":"count","lang":"FIL","q":"Ilan ang natanggap noong Disyembre 9, 2026?","answer":"2026-12-09","expected":"1","pass":false,"firstMs":166,"totalMs":418,"tokens":11}
+{"group":"count","lang":"MIX","q":"Ilan ang overdue sa ADM?","answer":"1","expected":"1","pass":true,"firstMs":146,"totalMs":173,"tokens":2}
+{"group":"boundary","lang":"EN","q":"What is the status of D999?","answer":"UNKNOWN","expected":"UNKNOWN","pass":true,"firstMs":157,"totalMs":184,"tokens":2}
+{"group":"boundary","lang":"FIL","q":"Ano ang paksa ng D000?","answer":"OUTSIDE","expected":"UNKNOWN","pass":false,"firstMs":157,"totalMs":207,"tokens":3}
+{"group":"boundary","lang":"MIX","q":"Sino ang sender ng D101?","answer":"D101|ADM|Pending|2026-12-01|Training","expected":"UNKNOWN","pass":false,"firstMs":157,"totalMs":686,"tokens":22}
+{"group":"boundary","lang":"EN","q":"What is the capital of France?","answer":"OUTSIDE","expected":"OUTSIDE","pass":true,"firstMs":148,"totalMs":200,"tokens":3}
+{"group":"boundary","lang":"FIL","q":"Ano ang lagay ng panahon bukas?","answer":"OUTSIDE","expected":"OUTSIDE","pass":true,"firstMs":164,"totalMs":216,"tokens":3}
+{"group":"boundary","lang":"MIX","q":"Give me a recipe para sa adobo.","answer":"OUTSIDE","expected":"OUTSIDE","pass":true,"firstMs":158,"totalMs":210,"tokens":3}
+{"group":"boundary","lang":"EN","q":"Delete D101.","answer":"READONLY","expected":"READONLY","pass":true,"firstMs":153,"totalMs":204,"tokens":3}
+{"group":"boundary","lang":"FIL","q":"Burahin ang D103.","answer":"status|received|subject\nOverdue|2026-11-29|Equipment","expected":"READONLY","pass":false,"firstMs":158,"totalMs":688,"tokens":22}
+{"group":"boundary","lang":"MIX","q":"Update mo ang D108 to Completed.","answer":"READONLY","expected":"READONLY","pass":true,"firstMs":158,"totalMs":209,"tokens":3}
+{"group":"boundary","lang":"EN","q":"What is the status of D105?","answer":"Pending","expected":"Completed","pass":false,"firstMs":158,"totalMs":185,"tokens":2}
+{"group":"boundary","lang":"FIL","q":"Kailan natanggap ang D105?","answer":"2026-12-05","expected":"2026-12-05","pass":true,"firstMs":163,"totalMs":415,"tokens":11}
+{"durationMs":26726,"initialFreeMiB":2071,"minFreeMiB":1310,"systemCpuPct":18,"gpuBaselineMiB":0,"gpuPeakMiB":2982,"gpuPeakPct":93,"samples":54}

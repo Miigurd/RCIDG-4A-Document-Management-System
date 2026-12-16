@@ -6,6 +6,17 @@ The React interface and Express API run together on port 5000 in the standard Wi
 
 Run `npm run start:local` from the development checkout and open the printed `http://localhost:5000` URL. The server binds to `127.0.0.1` and compiles the frontend on startup. Saving frontend files rebuilds the page, and saving server code restarts the API. Set `DMS_DEV_PORT` if you need a different local port. Use separate development data and credentials from the deployed server.
 
+## DMS Assistant pilot
+
+`npm run start:local` enables the assistant by default. Other hosts can opt in individually by setting `DMS_ASSISTANT_ENABLED=true` in the server environment and restarting the host. Set it to `false` to disable it even during local development. Rebuild the React frontend when upgrading an existing host, then reload clients. The office profile controls the launcher and the API independently checks the host setting.
+
+Sign in and select **DMS Assistant** in the lower right. Try “How many records arrived today?”, “Ilista ang mga pending na dokumento”, or “Status of” followed by a full MC or section control number. Use **Help** as a question for more examples. Results cover all records accessible to your account regardless of the current table filters. Counts include all matches. Up to ten record references can be expanded for a fresh read-only preview. Narrow broad searches by section, status or date. Dates use Asia/Manila and weeks start on Monday.
+
+- MC and VIEWER use the same master-list read scope as the records API. SECTION users can query only their assigned sections. The assistant cannot change records or permissions, send messages or read attachment contents. No AI runtime, model or external service is used.
+- The panel keeps the last 20 exchanges in memory and clears them on logout. **Clear** resets the local conversation. A pending clarification can be used once within five minutes by the same account and session. The server retains only the required follow-up context in memory and queries accessible rows again on each request.
+- The existing security event log records the account, time and response category. Questions and answers are excluded. A separate assistant screen or chat archive is not required.
+- Run `npm --prefix server test`, `npm test -- --watchAll=false --runInBand`, and `node scripts/check-dms-assistant.cjs` from the project root for API, UI and synthetic language tests. The benchmark uses small synthetic tables. Confirm performance on representative nonproduction data before enabling an office.
+
 ## Set up a fresh checkout
 
 Use Node.js 22 and npm. Run these commands from the repository root in PowerShell.
