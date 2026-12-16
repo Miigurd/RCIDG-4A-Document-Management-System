@@ -176,7 +176,7 @@ npm run dist:host
 
 The output is `release\<version>\DMS-Host-Setup-v<version>-x64.exe`, using the version in the root `package.json`. The build downloads the pinned Windows x64 Node.js runtime and checks its SHA-256 hash before staging it with the compiled frontend and locked server dependencies. The package excludes the build machine's configuration, database, and uploads.
 
-For deployment, download the versioned Windows installer from [GitHub Releases](https://github.com/Miigurd/RCIDG-4A-Document-Management-System/releases). Pulling the repository updates source files only. Compare the installer’s SHA-256 with the release notes before running it. For version 0.3.0, run `Get-FileHash .\DMS-Host-Setup-v0.3.0-x64.exe -Algorithm SHA256` in the download folder.
+For deployment, download the versioned Windows installer from [GitHub Releases](https://github.com/Miigurd/RCIDG-4A-Document-Management-System/releases). Pulling the repository updates source files only. Compare the installer’s SHA-256 with the release notes before running it. For version 0.3.1, run `Get-FileHash .\DMS-Host-Setup-v0.3.1-x64.exe -Algorithm SHA256` in the download folder.
 
 On the destination host, join the private ZeroTier network and install DMS under the Windows account that will run it. In the **DMS Host** (older installations may retain the previous folder name) Start menu folder, run **Configure ZeroTier Address**. On first setup, select the office, choose fresh or restore, and confirm the Windows owner and bootstrap officers. Enter the host's assigned ZeroTier IPv4 address. Subsequent runs of the configuration shortcut update the address. If adopting a legacy profile with no office ID, select the office and use restore mode to retain the existing database and keys.
 
