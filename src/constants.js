@@ -96,6 +96,7 @@ export const VIEWER_NAV_ITEMS = [
 export const INITIAL_RECORD = {
   mcCtrlNo: '',
   sectionCtrlNo: '',
+  sectionCtrlNoOverride: null,
   section: 'INVES',
   dateReceived: '',
   subjectText: '',

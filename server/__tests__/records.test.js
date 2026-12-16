@@ -160,6 +160,29 @@ describe('Records API', () => {
   });
 
   describe('POST /records', () => {
+    test('accepts a manual section number and still assigns automatic numbers', async () => {
+      const auth = 'Bearer ' + authToken;
+      const fields = { section: 'ADM', dateReceived: '2026-02-20', subjectText: 'Manual section control number' };
+      const { body: manual } = await request(app).post('/records').set('Authorization', auth)
+        .send({ ...fields, sectionCtrlNo: '  ADM-MANUAL  ' }).expect(200);
+      expect(manual.sectionCtrlNo).toBe('ADM-MANUAL');
+      expect(manual.mcCtrlNo).toMatch(/-MC-2026-0220-01$/);
+
+      const { body: edited } = await request(app).put('/records/' + manual.id).set('Authorization', auth)
+        .send({ sectionCtrlNo: 'ADM-CORRECTED', version: manual.version }).expect(200);
+      expect(edited.sectionCtrlNo).toBe('ADM-CORRECTED');
+      expect(edited.mcCtrlNo).toBe(manual.mcCtrlNo);
+
+      const { body: blankEdit } = await request(app).put('/records/' + manual.id).set('Authorization', auth)
+        .send({ sectionCtrlNo: ' ', version: edited.version }).expect(200);
+      expect(blankEdit.sectionCtrlNo).toBe('ADM-CORRECTED');
+
+      const { body: automatic } = await request(app).post('/records').set('Authorization', auth)
+        .send({ ...fields, subjectText: 'Automatic section control number' }).expect(200);
+      expect(automatic.sectionCtrlNo).toMatch(/-ADM-260220-01$/);
+      expect(automatic.mcCtrlNo).toMatch(/-MC-2026-0220-02$/);
+    });
+
     test('should create a new record with valid data', async () => {
       const newRecord = {
         section: 'INVES',
@@ -219,11 +242,13 @@ describe('Records API', () => {
           targetDate: '2026-03-01',
           receivedBy: 'NUP Tala',
           actionTaken: 'DRAFTED',
-          concernedUnits: 'IND', dateSent: '2026-02-19'
+          concernedUnits: '', dateSent: ''
         });
 
       expect(response.status).toBe(200);
       expect(response.body.mcCtrlNo).toBeDefined();
+      expect(response.body.dateSent).toBe('');
+      expect(response.body.concernedUnits).toBe('');
     });
   });
 

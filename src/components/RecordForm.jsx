@@ -195,7 +195,12 @@ export default function RecordForm({
             </label>
             <label>
               Section Ctrl No.
-              <input type="text" value={recordForm.sectionCtrlNo} readOnly className={getFieldClass('sectionCtrlNo')} />
+              <input
+                type="text"
+                value={recordForm.sectionCtrlNoOverride ?? recordForm.sectionCtrlNo}
+                placeholder={recordForm.sectionCtrlNo || 'Assigned automatically'}
+                onChange={event => handleFieldChange('sectionCtrlNoOverride', event.target.value)}
+              />
             </label>
 
             <label className="modal__span">

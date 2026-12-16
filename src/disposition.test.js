@@ -1,4 +1,14 @@
-import { dispositionErrors } from './disposition';
+import { dispositionErrors, dispositionInputs } from './disposition';
+
+test('Date Sent and Concerned Units are optional for Drafted', () => {
+  const form = { actionTaken: 'DRAFTED', dateSent: '', concernedUnits: '' };
+  expect(dispositionErrors(form)).toEqual({});
+  for (const field of ['dateSent', 'concernedUnits']) {
+    expect(dispositionInputs(form, { [field]: 'Required' })(field)).toMatchObject({
+      'aria-required': false, 'data-needed': undefined, 'aria-invalid': false,
+    });
+  }
+});
 
 test('each disposition group is independently optional or complete in every combination', () => {
   const fields = ['referredTo', 'dateReferred', 'actionTaken', 'dateSent', 'concernedUnits'];

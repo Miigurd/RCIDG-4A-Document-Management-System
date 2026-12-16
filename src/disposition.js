@@ -6,7 +6,9 @@ const groups = [
 const filled = value => Boolean(value?.trim());
 
 function requiredFields(form) {
-  const fields = groups.filter(group => group.some(key => filled(form[key]))).flat();
+  const isDrafted = form.actionTaken?.trim().toUpperCase() === 'DRAFTED';
+  const fields = groups.filter(group => group.some(key => filled(form[key]))).flat()
+    .filter(key => !isDrafted || (key !== 'dateSent' && key !== 'concernedUnits'));
   for (const key of ['actionTaken', 'concernedUnits']) {
     if (form[key] === 'User Input') fields.push(key + 'Custom');
   }

@@ -312,14 +312,14 @@ export function useRecords({ authToken, currentUser, isMc, showToast, office }) 
         if (result?.hasDuplicates && result.matches?.length) return result.matches;
       }
 
-      const { newFiles, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, dateReferredMode: _drmNew, ...payload } = recordForm;
+      const { newFiles, sectionCtrlNoOverride, fromCustom: _fcNew, concernedUnitsCustom: _cucNew, receivedByCustom: _rbcNew, actionTakenCustom: _atcNew, dateSentMode: _dsmNew, dateReferredMode: _drmNew, ...payload } = recordForm;
       const resolvedFrom = recordForm.fromValue === 'User Input' ? recordForm.fromCustom : recordForm.fromValue;
       const resolvedConcernedUnits = recordForm.concernedUnits === 'User Input' ? recordForm.concernedUnitsCustom : recordForm.concernedUnits;
       const resolvedReceivedBy = recordForm.receivedBy === 'User Input' ? recordForm.receivedByCustom.trim() : recordForm.receivedBy;
       const resolvedActionTaken = recordForm.actionTaken === 'User Input' ? recordForm.actionTakenCustom : recordForm.actionTaken;
       const created = await apiFetch('/records', {
         method: 'POST',
-        body: recordBody(newFiles, { ...payload, fromValue: resolvedFrom, concernedUnits: resolvedConcernedUnits, receivedBy: resolvedReceivedBy, actionTaken: resolvedActionTaken, createdBy: currentUser.username }),
+        body: recordBody(newFiles, { ...payload, sectionCtrlNo: sectionCtrlNoOverride?.trim() || undefined, fromValue: resolvedFrom, concernedUnits: resolvedConcernedUnits, receivedBy: resolvedReceivedBy, actionTaken: resolvedActionTaken, createdBy: currentUser.username }),
       });
       applyChange(prev => mergeRecord(prev, created));
       showToast('success', 'Record Saved', `${created.mcCtrlNo} was created`);

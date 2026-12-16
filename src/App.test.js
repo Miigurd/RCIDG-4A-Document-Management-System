@@ -816,7 +816,8 @@ describe('Records Management', () => {
     const dialog = screen.getByRole('dialog', { name: 'Add New Record' });
     expect(within(dialog).getByRole('heading', { name: 'Add New Record' })).toHaveFocus();
     expect(within(dialog).getByLabelText('MC Ctrl No.')).toHaveAttribute('readonly');
-    expect(within(dialog).getByLabelText('Section Ctrl No.')).toHaveAttribute('readonly');
+    expect(within(dialog).getByLabelText('Section Ctrl No.')).toBeEnabled();
+    expect(within(dialog).getByLabelText('Section Ctrl No.')).not.toHaveAttribute('readonly');
     await userEvent.keyboard('{Escape}');
 
     expect(screen.queryByRole('dialog', { name: 'Add New Record' })).not.toBeInTheDocument();
@@ -1101,6 +1102,7 @@ describe('Form Validation', () => {
     render(<App />);
     await userEvent.click(screen.getByRole('button', { name: /new record/i }));
     const form = within(screen.getByRole('dialog', { name: 'Add New Record' }));
+    fireEvent.change(form.getByLabelText('Section Ctrl No.'), { target: { value: 'INVES-MANUAL' } });
     fireEvent.change(form.getByLabelText(/^date received$/i), { target: { value: '2026-02-18' } });
     fireEvent.change(form.getByLabelText('Target Date'), { target: { value: '2026-02-19' } });
     await userEvent.upload(form.getByLabelText('Add New File'), [
@@ -1111,7 +1113,9 @@ describe('Form Validation', () => {
       expect.objectContaining({ method: 'POST', body: expect.any(FormData) })));
     const [, options] = fetch.mock.calls.find(([url, opts]) => url === '/records' && opts.method === 'POST');
     expect(options.body.getAll('file').map(file => file.name)).toEqual(['memo.pdf', 'annex.docx']);
-    expect(JSON.parse(options.body.get('record')).subjectText).toBe('');
+    expect(JSON.parse(options.body.get('record'))).toMatchObject({
+      subjectText: '', sectionCtrlNo: 'INVES-MANUAL',
+    });
   });
 
   test.each(['Add New Record', 'Edit Record'])('%s requires linked disposition fields and accepts clearing both groups', async title => {
